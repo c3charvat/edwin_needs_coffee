@@ -4,7 +4,7 @@
 # Original driver: Analog Devices, BSD-3-Clause
 
 import time
-from machine import Pin
+from machine import Pin, SPI, SoftSPI
 
 
 class MAX31865:
@@ -31,7 +31,14 @@ class MAX31865:
     FILTER_50HZ = 0x01
     FILTER_60HZ = 0xFE
 
-    def __init__(self, spi, cs, wires=2, filter_frequency=60, rtd_rc=0):
+    def __init__(
+        self,
+        spi: SPI | SoftSPI,
+        cs: Pin | int,
+        wires: int = 2,
+        filter_frequency: int = 60,
+        rtd_rc: float = 0,
+    ) -> None:
 
         self.spi = spi
         self.is_filt_50 = filter_frequency == 50
@@ -59,7 +66,7 @@ class MAX31865:
     # SPI register operations
     # -------------------------
 
-    def read_reg(self, reg):
+    def read_reg(self, reg: int) -> int:
 
         tx = bytearray([reg & 0x7F, reg & 0x7F])
         rx = bytearray(2)
@@ -72,7 +79,7 @@ class MAX31865:
 
         return rx[1]
 
-    def write_reg(self, reg, value):
+    def write_reg(self, reg: int, value: int) -> None:
 
         tx = bytearray([reg | 0x80, value & 0xFF])
 
@@ -82,7 +89,7 @@ class MAX31865:
         finally:
             self.cs.value(1)
 
-    def update_reg(self, reg, mask, set_bits=True):
+    def update_reg(self, reg: int, mask: int, set_bits: bool = True) -> None:
 
         value = self.read_reg(reg)
 
@@ -97,40 +104,48 @@ class MAX31865:
     # Configuration
     # -------------------------
 
-    def clear_fault(self):
+    def clear_fault(self) -> None:
 
         self.update_reg(self.CONFIG_REG, self.CLEAR_FAULT, False)
 
         self.update_reg(self.CONFIG_REG, self.FAULT_STATUS, True)
 
-    def enable_bias(self, enable=True):
+    def enable_bias(self, enable: bool = True) -> None:
 
         self.update_reg(self.CONFIG_REG, self.BIAS if enable else 0x7F, enable)
 
-    def auto_convert(self, enable=True):
+    def auto_convert(self, enable: bool = True) -> None:
 
-        self.update_reg(self.CONFIG_REG, self.MODE_AUTO if enable else self.MODE_OFF, enable)
+        self.update_reg(
+            self.CONFIG_REG, self.MODE_AUTO if enable else self.MODE_OFF, enable
+        )
 
-    def enable_50hz(self, enable=True):
+    def enable_50hz(self, enable: bool = True) -> None:
 
-        self.update_reg(self.CONFIG_REG, self.FILTER_50HZ if enable else self.FILTER_60HZ, enable)
+        self.update_reg(
+            self.CONFIG_REG, self.FILTER_50HZ if enable else self.FILTER_60HZ, enable
+        )
 
-    def set_wires(self, three_wire=True):
+    def set_wires(self, three_wire: bool = True) -> None:
 
-        self.update_reg(self.CONFIG_REG, self.THREE_WIRE if three_wire else self.TWO_FOUR_WIRE, three_wire)
+        self.update_reg(
+            self.CONFIG_REG,
+            self.THREE_WIRE if three_wire else self.TWO_FOUR_WIRE,
+            three_wire,
+        )
 
     # -------------------------
     # Fault register
     # -------------------------
 
-    def read_fault(self):
+    def read_fault(self) -> int:
         return self.read_reg(self.FAULTSTAT_REG)
 
     # -------------------------
     # RTD measurement
     # -------------------------
 
-    def read_rtd(self):
+    def read_rtd(self) -> int:
 
         self.clear_fault()
         self.enable_bias(True)
@@ -156,7 +171,7 @@ class MAX31865:
         finally:
             self.enable_bias(False)
 
-    def read_resistance(self, rref=430.0):
+    def read_resistance(self, rref: float = 430.0) -> float:
 
         raw = self.read_rtd()
 
