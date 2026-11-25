@@ -1,0 +1,8 @@
+[MAIN]
+# nanogui uses absolute imports (gui.*, drivers.*) that resolve from lib/pythonNanoGui on the Pico
+init-hook=import os, sys; from pylint.config import find_default_config_files; sys.path.append(os.path.join(os.path.dirname(next(find_default_config_files())), "lib", "pythonNanoGui"))
+
+[TYPECHECK]
+# MicroPython-only modules/members; pylint can't introspect the .pyi stubs
+ignored-modules=machine,uasyncio,framebuf,micropython,uctypes,utime,rp2,network
+generated-members=time.ticks_.*,time.sleep_ms,time.sleep_us,sys.print_exception
