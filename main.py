@@ -1,40 +1,170 @@
 ## Coffee maker code
-import gc
+import math
+import sys
+import time
+
 import machine
+import uasyncio as asyncio
+
+# Importing nanogui pulls in color_setup, which creates the display (and its framebuffer)
+# before the large font modules are loaded
+from gui.core.writer import Writer
+from gui.core.nanogui import refresh
+from gui.widgets.label import Label
+import gui.fonts.arial10 as font_small
+import gui.fonts.freesans20 as font_medium
+import gui.fonts.arial35 as font_large
+
+from color_setup import ssd
 from lib.max.max31865 import MAX31865
-from lib.pythonNanoGui.drivers.ePaper2in9 import EPD as SSD
+from lib.pid import PID
 
-# display pin config
-RST_PIN         = 12
-DC_PIN          = 8
-CS_PIN          = 9
-BUSY_PIN        = 13
+# ---------------------------------------------------------------------------
+# User settings
+# ---------------------------------------------------------------------------
+SETPOINT_C = 93.0  # TODO: placeholder target temperature
+RELAY_PIN = 15  # TODO: placeholder GPIO driving the SSR input
+RELAY_ACTIVE_HIGH = True
 
-# Max RTD Pin config
-SCK_PIN = 1
-MOSI_PIN = 2
-MISO_PIN = 3
-BAUD_RATE = 4
-BIT_COUNT = 8
+# PID output is heater duty in percent (0-100). Starting values only - tune on the machine.
+KP = 4.0
+KI = 0.05
+KD = 10.0
 
-# Initalize the SPI instance for the MAX
-spi_max = machine.SPI(0, baudrate=80_000_000, bits=BIT_COUNT, sck=machine.Pin(SCK_PIN), mosi=machine.Pin(MOSI_PIN), miso=machine.Pin(MISO_PIN))
-rtc_sensor=MAX31865(spi=spi_max,cs=CS_PIN)
+CONTROL_WINDOW_MS = 1000  # SSR time-proportioning window: on for duty% of each window
+DISPLAY_INTERVAL_S = 60  # Full e-paper refresh flashes the panel; avoid updating much faster
 
-#Display Setup
-prst = machine.Pin(RST_PIN, machine.Pin.OUT)
-pbusy = machine.Pin(BUSY_PIN, machine.Pin.IN, machine.Pin.PULL_DOWN)
-pcs = machine.Pin(CS_PIN, machine.Pin.OUT)
-spi = machine.SPI(1, baudrate=4_000_000)
-pdc = machine.Pin(DC_PIN, machine.Pin.OUT)
-gc.collect()  # Precaution before instantiating framebuf
-ssd = SSD(spi, pcs, pdc, prst, pbusy, landscape=False, asyn=False)  # Create a display instance
+# Heater is forced off outside this range or on any sensor fault
+MIN_VALID_C = -20.0
+MAX_SAFE_C = 120.0
 
-#TODO: Init Screen to boot images
-#TODO: Inital readings from RTC and verify in expected range.
+# MAX31865 + PT100 (2-wire) on SPI0
+MAX_SCK_PIN = 2
+MAX_MOSI_PIN = 3
+MAX_MISO_PIN = 4
+MAX_CS_PIN = 5
+RREF_OHMS = 430.0
+R0_OHMS = 100.0
+
+relay = machine.Pin(RELAY_PIN, machine.Pin.OUT, value=0 if RELAY_ACTIVE_HIGH else 1)
 
 
-while True:
-    # Async Update display
-    # Read Temp
-    # Update heater
+def set_heater(on):
+    relay.value(1 if on == RELAY_ACTIVE_HIGH else 0)
+
+# MAX31865 supports up to 5 MHz and needs SPI mode 1 (CPOL=0, CPHA=1)
+spi_max = machine.SPI(
+    0,
+    baudrate=1_000_000,
+    polarity=0,
+    phase=1,
+    bits=8,
+    sck=machine.Pin(MAX_SCK_PIN),
+    mosi=machine.Pin(MAX_MOSI_PIN),
+    miso=machine.Pin(MAX_MISO_PIN),
+)
+rtd = MAX31865(spi=spi_max, cs=MAX_CS_PIN, wires=2, filter_frequency=60)
+
+# dt is passed explicitly on each call (from ticks_diff), so ticks wraparound is not an issue
+pid = PID(KP, KI, KD, setpoint=SETPOINT_C, sample_time=None, output_limits=(0, 100))
+
+status = {"temp": None, "duty": 0.0, "message": "Starting"}
+
+# Callendar-Van Dusen coefficients (IEC 60751)
+_A = 3.9083e-3
+_B = -5.775e-7
+
+
+def resistance_to_celsius(r):
+    """PT100 resistance to temperature, or None if out of the equation's domain."""
+    disc = _A * _A - 4 * _B * (1 - r / R0_OHMS)
+    if disc < 0:
+        return None
+    return (-_A + math.sqrt(disc)) / (2 * _B)
+
+
+def read_temperature():
+    """Return the temperature in C, or None on a sensor fault. Blocks ~55 ms."""
+    r = rtd.read_resistance(RREF_OHMS)
+    if rtd.read_fault():
+        return None
+    return resistance_to_celsius(r)
+
+
+async def control_loop():
+    last_ms = time.ticks_add(time.ticks_ms(), -CONTROL_WINDOW_MS)
+    try:
+        while True:
+            window_start = time.ticks_ms()
+            dt_s = time.ticks_diff(window_start, last_ms) / 1000
+            last_ms = window_start
+
+            temp = read_temperature()
+            status["temp"] = temp
+
+            if temp is None or not (MIN_VALID_C <= temp <= MAX_SAFE_C):
+                set_heater(False)
+                pid.auto_mode = False  # Stops integral windup while faulted
+                duty = 0.0
+                status["message"] = "SENSOR FAULT - heater off" if temp is None else "TEMP OUT OF RANGE - heater off"
+            else:
+                if not pid.auto_mode:
+                    pid.set_auto_mode(True, last_output=0.0)
+                duty = pid(temp, dt=dt_s) or 0.0
+                status["message"] = "Heating" if duty > 0 else "Holding"
+            status["duty"] = duty
+
+            on_ms = int(CONTROL_WINDOW_MS * duty / 100)
+            if on_ms > 0:
+                set_heater(True)
+                await asyncio.sleep_ms(on_ms)
+            set_heater(False)
+
+            remaining = CONTROL_WINDOW_MS - time.ticks_diff(time.ticks_ms(), window_start)
+            if remaining > 0:
+                await asyncio.sleep_ms(remaining)
+    except Exception as e:
+        # Fail safe: heater stays off until the board is reset
+        set_heater(False)
+        status["message"] = "CONTROL ERROR - heater off"
+        sys.print_exception(e)
+
+
+async def display_loop():
+    wri_small = Writer(ssd, font_small, verbose=False)
+    wri_medium = Writer(ssd, font_medium, verbose=False)
+    wri_large = Writer(ssd, font_large, verbose=False)
+
+    refresh(ssd, True)  # Clear the panel
+    await ssd.wait()
+
+    # Layout for 296x128 landscape
+    Label(wri_small, 4, 4, "Temperature")
+    temp_lbl = Label(wri_large, 18, 4, wri_large.stringlen("-888.8 C"))
+    target_lbl = Label(wri_medium, 60, 4, wri_medium.stringlen("Target: 888.8 C"))
+    duty_lbl = Label(wri_medium, 84, 4, wri_medium.stringlen("Heater: 100%"))
+    msg_lbl = Label(wri_small, 112, 4, ssd.width - 10)
+
+    while True:
+        temp = status["temp"]
+        temp_lbl.value("--.- C" if temp is None else "{:.1f} C".format(temp))
+        target_lbl.value("Target: {:.1f} C".format(pid.setpoint))
+        duty_lbl.value("Heater: {:d}%".format(int(status["duty"])))
+        msg_lbl.value(status["message"])
+
+        await ssd.wait()  # Previous refresh must be finished
+        refresh(ssd)
+        await ssd.updated()  # Framebuffer copied out; safe to draw again
+        await asyncio.sleep(DISPLAY_INTERVAL_S)
+
+
+async def main():
+    asyncio.create_task(control_loop())
+    await display_loop()
+
+
+try:
+    asyncio.run(main())
+finally:
+    set_heater(False)
+    asyncio.new_event_loop()
