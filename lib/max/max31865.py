@@ -3,8 +3,30 @@
 # MicroPython port of the Analog Devices no-OS MAX31865 driver
 # Original driver: Analog Devices, BSD-3-Clause
 
+import math
 import time
 from machine import Pin, SPI, SoftSPI
+
+# Callendar-Van Dusen coefficients (IEC 60751)
+_CVD_A = 3.9083e-3
+_CVD_B = -5.775e-7
+
+
+def pt100_to_celsius(r: float, r0: float = 100.0) -> float | None:
+    """!
+    @brief Convert platinum RTD resistance to temperature.
+
+    Solves the Callendar-Van Dusen equation (IEC 60751) for T >= 0 C. Below 0 C the
+    result is a close approximation, which is fine for fault detection.
+
+    @param r RTD resistance in ohms.
+    @param r0 RTD resistance at 0 C (100 for PT100, 1000 for PT1000).
+    @return Temperature in degrees Celsius, or None if @p r is outside the equation's domain.
+    """
+    disc = _CVD_A * _CVD_A - 4 * _CVD_B * (1 - r / r0)
+    if disc < 0:
+        return None
+    return (-_CVD_A + math.sqrt(disc)) / (2 * _CVD_B)
 
 
 class MAX31865:

@@ -6,6 +6,19 @@ import json
 import os
 
 
+def snap_and_clamp(value: float, low: float, high: float, step: float) -> float:
+    """!
+    @brief Round a value to the nearest multiple of @p step, then limit it to a range.
+    @param value Value to adjust.
+    @param low Minimum allowed value.
+    @param high Maximum allowed value.
+    @param step Step size to snap to.
+    @return The snapped value within @p low..@p high.
+    """
+    value = round(value / step) * step
+    return min(high, max(low, value))
+
+
 class Settings:
     """!
     @brief User-adjustable settings, saved to a JSON file so they survive power cycles.

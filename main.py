@@ -1,5 +1,4 @@
 ## Coffee maker code
-import math
 import sys
 import time
 
@@ -15,68 +14,44 @@ import gui.fonts.freesans20 as font_medium
 import gui.fonts.arial35 as font_large
 
 from color_setup import ssd
+from config import (
+    AUTOTUNE_CYCLES,
+    AUTOTUNE_HYSTERESIS_C,
+    AUTOTUNE_RULE,
+    AUTOTUNE_TIMEOUT_S,
+    BTN_ACCEPT,
+    BTN_MINUS,
+    BTN_PLUS,
+    BTN_SCREEN,
+    BUTTON_PINS,
+    CONTROL_WINDOW_MS,
+    DEFAULT_KD,
+    DEFAULT_KI,
+    DEFAULT_KP,
+    DEFAULT_SETPOINT_C,
+    DISPLAY_INTERVAL_S,
+    INPUT_SETTLE_MS,
+    INTEGRAL_BAND_C,
+    MAX_CS_PIN,
+    MAX_MISO_PIN,
+    MAX_MOSI_PIN,
+    MAX_SAFE_C,
+    MAX_SCK_PIN,
+    MIN_VALID_C,
+    R0_OHMS,
+    RELAY_ACTIVE_HIGH,
+    RELAY_PIN,
+    RREF_OHMS,
+    SETPOINT_MAX_C,
+    SETPOINT_MIN_C,
+    SETPOINT_STEP_C,
+    SETTINGS_PATH,
+)
 from lib.autotune import DONE, RelayAutotune
 from lib.buttons import ButtonPad
-from lib.max.max31865 import MAX31865
+from lib.max.max31865 import MAX31865, pt100_to_celsius
 from lib.pid import PID
-from lib.settings import Settings
-
-# ---------------------------------------------------------------------------
-# User settings
-# ---------------------------------------------------------------------------
-RELAY_PIN = 15  # TODO: placeholder GPIO driving the SSR input
-RELAY_ACTIVE_HIGH = True
-
-# Defaults used until settings are saved from the UI
-DEFAULT_SETPOINT_C = 93.0
-# PID output is heater duty in percent (0-100). Use the autotune screen to tune these.
-DEFAULT_KP = 4.0
-DEFAULT_KI = 0.05
-DEFAULT_KD = 10.0
-
-SETPOINT_MIN_C = 85.0
-SETPOINT_MAX_C = 120.0
-SETPOINT_STEP_C = 0.5
-
-# Integral only accumulates within this band around the setpoint (prevents warm-up
-# windup, the main cause of overshoot)
-INTEGRAL_BAND_C = 5.0
-
-# Autotune: relay test around the setpoint, then gains from the tuning rule
-AUTOTUNE_RULE = "tyreus_luyben"  # Less overshoot than Ziegler-Nichols for thermal lag
-AUTOTUNE_HYSTERESIS_C = 0.3
-AUTOTUNE_CYCLES = 4
-AUTOTUNE_TIMEOUT_S = 3600.0
-
-CONTROL_WINDOW_MS = 1000  # SSR time-proportioning window: on for duty% of each window
-DISPLAY_INTERVAL_S = 60  # Periodic refresh; full e-paper refresh flashes the panel
-INPUT_SETTLE_MS = 400  # Batch rapid button presses into one refresh
-
-# Heater is forced off outside this range or on any sensor fault
-MIN_VALID_C = -20.0
-MAX_SAFE_C = 130.0
-
-# MAX31865 + PT100 (2-wire) on SPI0
-MAX_SCK_PIN = 2
-MAX_MOSI_PIN = 3
-MAX_MISO_PIN = 4
-MAX_CS_PIN = 5
-RREF_OHMS = 430.0
-R0_OHMS = 100.0
-
-# Buttons: GPIO -> button -> GND (internal pull-ups)
-BTN_SCREEN = "screen"
-BTN_PLUS = "plus"
-BTN_MINUS = "minus"
-BTN_ACCEPT = "accept"
-BUTTON_PINS: dict[str, int] = {
-    BTN_SCREEN: 16,
-    BTN_PLUS: 17,
-    BTN_MINUS: 18,
-    BTN_ACCEPT: 19,
-}
-
-SETTINGS_PATH = "/settings.json"
+from lib.settings import Settings, snap_and_clamp
 
 SCREEN_MAIN = 0
 SCREEN_SETPOINT = 1
@@ -133,8 +108,7 @@ def clamp_setpoint(value: float) -> float:
     @param value Requested setpoint in degrees C.
     @return The setpoint within SETPOINT_MIN_C..SETPOINT_MAX_C, rounded to SETPOINT_STEP_C.
     """
-    value = round(value / SETPOINT_STEP_C) * SETPOINT_STEP_C
-    return min(SETPOINT_MAX_C, max(SETPOINT_MIN_C, value))
+    return snap_and_clamp(value, SETPOINT_MIN_C, SETPOINT_MAX_C, SETPOINT_STEP_C)
 
 
 settings: Settings = Settings(
@@ -175,30 +149,10 @@ class AppState:
 
 state: AppState = AppState()
 
-# Callendar-Van Dusen coefficients (IEC 60751)
-_A = 3.9083e-3
-_B = -5.775e-7
-
 
 # ---------------------------------------------------------------------------
 # Temperature and heater control
 # ---------------------------------------------------------------------------
-def resistance_to_celsius(r: float) -> float | None:
-    """!
-    @brief Convert PT100 resistance to temperature.
-
-    Solves the Callendar-Van Dusen equation (IEC 60751) for T >= 0 C. Below 0 C the
-    result is a close approximation, which is fine for fault detection.
-
-    @param r RTD resistance in ohms.
-    @return Temperature in degrees Celsius, or None if @p r is outside the equation's domain.
-    """
-    disc = _A * _A - 4 * _B * (1 - r / R0_OHMS)
-    if disc < 0:
-        return None
-    return (-_A + math.sqrt(disc)) / (2 * _B)
-
-
 def read_temperature() -> float | None:
     """!
     @brief Take one temperature reading from the MAX31865.
@@ -211,7 +165,7 @@ def read_temperature() -> float | None:
     r = rtd.read_resistance(RREF_OHMS)
     if rtd.read_fault():
         return None
-    return resistance_to_celsius(r)
+    return pt100_to_celsius(r, R0_OHMS)
 
 
 def compute_duty(temp: float | None, dt_s: float) -> float:
@@ -401,14 +355,84 @@ def draw_text(wri: Writer, row: int, col: int, text: str) -> None:
     wri.printstring(text)
 
 
+MARGIN = 4  # Left/right text margin in pixels
+TEXT_WIDTH = ssd.width - 2 * MARGIN
+LINE_GAP = 2  # Between wrapped lines of the same font
+SECTION_GAP = 8  # Between blocks such as label/value pairs
+VALUE_ROW = 16  # Top of the large reading under the header
+GAINS_COL = ssd.width // 2 + 2  # Second column of the gains table
+
+
+def wrap_text(wri: Writer, text: str, width: int = TEXT_WIDTH) -> list[str]:
+    """!
+    @brief Split text into lines that fit the given width, breaking at spaces.
+
+    A single word wider than the width is kept on its own line (and clipped when drawn).
+
+    @param wri Writer for the font the text will be drawn in.
+    @param text Text to wrap.
+    @param width Maximum line width in pixels.
+    @return The wrapped lines; empty if the text is blank.
+    """
+    lines = []
+    line = ""
+    for word in text.split():
+        candidate = word if not line else line + " " + word
+        if line and wri.stringlen(candidate) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = candidate
+    if line:
+        lines.append(line)
+    return lines
+
+
+def draw_lines(wri: Writer, row: int, lines: list[str], col: int = MARGIN) -> int:
+    """!
+    @brief Draw lines of text one under another.
+    @param wri Writer for the font to use.
+    @param row Top pixel row of the first line.
+    @param lines Lines to draw.
+    @param col Left pixel column.
+    @return The row just below the last line (row unchanged if there are no lines).
+    """
+    for line in lines:
+        if row + wri.height > ssd.height:
+            break  # Off the bottom of the screen
+        draw_text(wri, row, col, line)
+        row += wri.height + LINE_GAP
+    return row
+
+
+def draw_wrapped(wri: Writer, row: int, text: str) -> int:
+    """!
+    @brief Draw text word-wrapped to the screen width.
+    @param wri Writer for the font to use.
+    @param row Top pixel row of the first line.
+    @param text Text to draw.
+    @return The row just below the last line.
+    """
+    return draw_lines(wri, row, wrap_text(wri, text))
+
+
+def draw_footer(lines: list[str]) -> None:
+    """!
+    @brief Draw small text lines anchored to the bottom of the screen (button hints).
+    @param lines Lines to draw, top to bottom.
+    """
+    pitch = wri_small.height + LINE_GAP
+    draw_lines(wri_small, ssd.height - 2 - len(lines) * pitch + LINE_GAP, lines)
+
+
 def draw_header(title: str) -> None:
     """!
     @brief Draw the screen title and page number along the top.
     @param title Screen title.
     """
-    draw_text(wri_small, 2, 4, title)
+    draw_text(wri_small, 2, MARGIN, title)
     page = "{}/{}".format(state.screen + 1, SCREEN_COUNT)
-    draw_text(wri_small, 2, ssd.width - wri_small.stringlen(page) - 4, page)
+    draw_text(wri_small, 2, ssd.width - wri_small.stringlen(page) - MARGIN, page)
 
 
 def format_temp(temp: float | None) -> str:
@@ -420,15 +444,45 @@ def format_temp(temp: float | None) -> str:
     return "--.- C" if temp is None else "{:.1f} C".format(temp)
 
 
-def format_gains(kp: float, ki: float, kd: float) -> str:
+def draw_reading(row: int, value: float | None) -> int:
     """!
-    @brief Format PID gains for display.
+    @brief Draw a temperature as a large number with a smaller unit after it.
+
+    "100.0 C" is too wide for the portrait screen in the large font, so the unit is
+    drawn in the medium font, bottom-aligned with the number.
+
+    @param row Top pixel row.
+    @param value Temperature in degrees C, or None if unknown.
+    @return The row just below the reading.
+    """
+    number = "--.-" if value is None else "{:.1f}".format(value)
+    draw_text(wri_large, row, MARGIN, number)
+    col = MARGIN + wri_large.stringlen(number) + 4
+    draw_text(wri_medium, row + wri_large.height - wri_medium.height - 3, col, "C")
+    return row + wri_large.height
+
+
+def draw_field(row: int, label: str, value: str) -> int:
+    """!
+    @brief Draw a small label with a medium value underneath.
+    @param row Top pixel row of the label.
+    @param label Label text, e.g. "Target".
+    @param value Value text, e.g. "93.0 C"; word-wrapped if too wide.
+    @return The row just below the value.
+    """
+    draw_text(wri_small, row, MARGIN, label)
+    return draw_wrapped(wri_medium, row + wri_small.height + LINE_GAP, value)
+
+
+def gain_lines(kp: float, ki: float, kd: float) -> list[str]:
+    """!
+    @brief Format PID gains for display, one gain per line.
     @param kp Proportional gain.
     @param ki Integral gain.
     @param kd Derivative gain.
-    @return Text such as "Kp 4.00  Ki 0.0500  Kd 10.0".
+    @return Lines such as ["Kp 4.00", "Ki 0.0500", "Kd 10.0"].
     """
-    return "Kp {:.2f}  Ki {:.4f}  Kd {:.1f}".format(kp, ki, kd)
+    return ["Kp {:.2f}".format(kp), "Ki {:.4f}".format(ki), "Kd {:.1f}".format(kd)]
 
 
 def draw_main_screen() -> None:
@@ -436,10 +490,10 @@ def draw_main_screen() -> None:
     @brief Draw the main screen: temperature, setpoint, heater duty and status.
     """
     draw_header("Temperature")
-    draw_text(wri_large, 16, 4, format_temp(state.temp))
-    draw_text(wri_medium, 58, 4, "Target: {:.1f} C".format(pid.setpoint))
-    draw_text(wri_medium, 82, 4, "Heater: {:d}%".format(int(state.duty)))
-    draw_text(wri_small, 112, 4, state.message)
+    row = draw_reading(VALUE_ROW, state.temp) + SECTION_GAP
+    row = draw_field(row, "Target", "{:.1f} C".format(pid.setpoint)) + SECTION_GAP
+    row = draw_field(row, "Heater", "{:d}%".format(int(state.duty))) + SECTION_GAP
+    draw_field(row, "Status", state.message)
 
 
 def draw_setpoint_screen() -> None:
@@ -447,10 +501,10 @@ def draw_setpoint_screen() -> None:
     @brief Draw the setpoint screen: the pending value and the saved value.
     """
     draw_header("Set temperature")
-    draw_text(wri_large, 16, 4, "{:.1f} C".format(state.pending_setpoint))
-    draw_text(wri_medium, 58, 4, "Saved: {:.1f} C".format(settings.setpoint))
-    draw_text(wri_small, 88, 4, state.notice)
-    draw_text(wri_small, 112, 4, "+/- adjust    OK save    SCREEN next")
+    row = draw_reading(VALUE_ROW, state.pending_setpoint) + SECTION_GAP
+    row = draw_field(row, "Saved", "{:.1f} C".format(settings.setpoint)) + SECTION_GAP
+    draw_wrapped(wri_small, row, state.notice)
+    draw_footer(["+/- adjust", "OK save", "SCREEN next"])
 
 
 def draw_autotune_screen() -> None:
@@ -461,29 +515,38 @@ def draw_autotune_screen() -> None:
     tuner = state.tuner
     if tuner is None:
         status = "Ready"
-        hint = "OK start    SCREEN next"
+        hints = ["OK start", "SCREEN next"]
     elif tuner.running:
         status = "Running: " + tuner.message
-        hint = "- cancel    SCREEN next"
+        hints = ["- cancel", "SCREEN next"]
     elif tuner.state == DONE:
         status = "Done - apply new gains?"
-        hint = "OK apply    - discard"
+        hints = ["OK apply", "- discard"]
     else:
         status = "Failed: " + tuner.message
-        hint = "OK retry    - clear"
+        hints = ["OK retry", "- clear"]
 
-    draw_text(wri_medium, 16, 4, status)
-    draw_text(wri_small, 42, 4, "Now: " + format_gains(settings.kp, settings.ki, settings.kd))
-    if tuner is not None and tuner.state == DONE:
-        draw_text(wri_small, 56, 4, "New: " + format_gains(tuner.kp, tuner.ki, tuner.kd))
-    draw_text(
-        wri_medium,
-        70,
-        4,
-        "{}   Heater {:d}%".format(format_temp(state.temp), int(state.duty)),
+    row = draw_wrapped(wri_medium, VALUE_ROW, status) + SECTION_GAP
+    # Gains table: current gains on the left, new gains (once found) on the right
+    draw_text(wri_small, row, MARGIN, "Now")
+    draw_lines(
+        wri_small,
+        row + wri_small.height + LINE_GAP,
+        gain_lines(settings.kp, settings.ki, settings.kd),
     )
-    draw_text(wri_small, 96, 4, state.notice)
-    draw_text(wri_small, 112, 4, hint)
+    if tuner is not None and tuner.state == DONE:
+        draw_text(wri_small, row, GAINS_COL, "New")
+        draw_lines(
+            wri_small,
+            row + wri_small.height + LINE_GAP,
+            gain_lines(tuner.kp, tuner.ki, tuner.kd),
+            GAINS_COL,
+        )
+    row += 4 * (wri_small.height + LINE_GAP) + SECTION_GAP
+    row = draw_field(row, "Temperature", format_temp(state.temp)) + SECTION_GAP
+    row = draw_field(row, "Heater", "{:d}%".format(int(state.duty))) + SECTION_GAP
+    draw_wrapped(wri_small, row, state.notice)
+    draw_footer(hints)
 
 
 async def display_loop() -> None:

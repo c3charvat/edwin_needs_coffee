@@ -43,6 +43,7 @@ $Files = @(
     "main.py"
     "boot.py"
     "color_setup.py"
+    "config.py"
     "lib/autotune.py"
     "lib/buttons.py"
     "lib/settings.py"

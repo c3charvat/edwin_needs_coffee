@@ -2,3 +2,5 @@
 ./env
 .env
 .venv
+preview_out/
+__pycache__/
