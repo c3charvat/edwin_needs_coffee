@@ -1,17 +1,15 @@
-# Display setup for nanogui (Waveshare Pico-ePaper-2.9).
-# nanogui modules do `from color_setup import SSD`; this file lives in the project root so it
-# shadows lib/pythonNanoGui/color_setup.py, which is configured for a different panel.
+# Display setup: Waveshare Pico-ePaper-2.9, black and white, portrait (128 x 296).
+# Imported before the fonts so the framebuffer is allocated while the heap is unfragmented.
 
 import gc
 import sys
 import machine
 
 if "/lib/pythonNanoGui" not in sys.path:
-    sys.path.append(
-        "/lib/pythonNanoGui"
-    )  # nanogui uses absolute imports (drivers.*, gui.*)
+    sys.path.append("/lib/pythonNanoGui")  # nanogui uses absolute imports (gui.*)
 
-from drivers.ePaper2in9 import EPD as SSD
+from config import DISPLAY_FULL_REFRESH_EVERY
+from lib.epaper2in9 import EPD
 
 # Pico-ePaper-2.9 header wiring (https://www.waveshare.com/wiki/Pico-ePaper-2.9)
 SCK_PIN = 10
@@ -36,5 +34,5 @@ spi: machine.SPI = machine.SPI(
     miso=None,
 )
 pdc: machine.Pin = machine.Pin(DC_PIN, machine.Pin.OUT)
-gc.collect()  # Precaution before instantiating framebuf
-ssd: SSD = SSD(spi, pcs, pdc, prst, pbusy, landscape=False, asyn=True)  # Portrait: 128 x 296
+gc.collect()  # Precaution before allocating the framebuffer
+ssd: EPD = EPD(spi, pcs, pdc, prst, pbusy, full_every=DISPLAY_FULL_REFRESH_EVERY)

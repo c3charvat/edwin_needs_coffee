@@ -5,15 +5,13 @@ import time
 import machine
 import uasyncio as asyncio
 
-# Importing nanogui pulls in color_setup, which creates the display (and its framebuffer)
-# before the large font modules are loaded
+# The display (and its framebuffer) is created first, before the large font modules load
+from color_setup import ssd
 from gui.core.writer import Writer
-from gui.core.nanogui import refresh
 import gui.fonts.arial10 as font_small
 import gui.fonts.freesans20 as font_medium
 import gui.fonts.arial35 as font_large
 
-from color_setup import ssd
 from config import (
     AUTOTUNE_CYCLES,
     AUTOTUNE_HYSTERESIS_C,
@@ -30,7 +28,6 @@ from config import (
     DEFAULT_KP,
     DEFAULT_SETPOINT_C,
     DISPLAY_INTERVAL_S,
-    INPUT_SETTLE_MS,
     INTEGRAL_BAND_C,
     MAX_CS_PIN,
     MAX_MISO_PIN,
@@ -42,6 +39,8 @@ from config import (
     RELAY_ACTIVE_HIGH,
     RELAY_PIN,
     RREF_OHMS,
+    SENSOR_INTERVAL_MS,
+    SENSOR_TIMEOUT_MS,
     SETPOINT_MAX_C,
     SETPOINT_MIN_C,
     SETPOINT_STEP_C,
@@ -130,7 +129,7 @@ pid: PID = PID(
 
 class AppState:
     """!
-    @brief State shared between the control, button and display tasks.
+    @brief State shared between the sensor, control, button and display tasks.
     """
 
     def __init__(self) -> None:
@@ -138,6 +137,7 @@ class AppState:
         @brief Initialise to the main screen with no autotune running.
         """
         self.temp: float | None = None
+        self.temp_ms: int | None = None  # ticks_ms() of the latest reading; None = none yet
         self.duty: float = 0.0
         self.message: str = "Starting"
         self.screen: int = SCREEN_MAIN
@@ -153,19 +153,43 @@ state: AppState = AppState()
 # ---------------------------------------------------------------------------
 # Temperature and heater control
 # ---------------------------------------------------------------------------
-def read_temperature() -> float | None:
+async def read_temperature() -> float | None:
     """!
     @brief Take one temperature reading from the MAX31865.
 
-    Runs a one-shot conversion, which blocks for about 55 ms.
+    Runs a one-shot conversion (about 55 ms), letting other tasks run meanwhile.
 
     @return Temperature in degrees Celsius, or None if the MAX31865 reports a fault
             (e.g. open or shorted RTD).
     """
-    r = rtd.read_resistance(RREF_OHMS)
+    r = await rtd.read_resistance_async(RREF_OHMS)
     if rtd.read_fault():
         return None
     return pt100_to_celsius(r, R0_OHMS)
+
+
+async def sensor_loop() -> None:
+    """!
+    @brief Sensor task: read the temperature every SENSOR_INTERVAL_MS into state.temp.
+
+    This is the only task that talks to the MAX31865. A read error is reported as a
+    sensor fault (None), which turns the heater off. When the shown temperature changes
+    on a screen that displays it, a redraw is requested so it updates at once.
+    """
+    while True:
+        start = time.ticks_ms()
+        try:
+            temp = await read_temperature()
+        except Exception as e:
+            sys.print_exception(e)
+            temp = None
+        shown = format_temp(state.temp)
+        state.temp = temp
+        state.temp_ms = time.ticks_ms()
+        if state.screen != SCREEN_SETPOINT and format_temp(temp) != shown:
+            state.redraw.set()
+        remaining = SENSOR_INTERVAL_MS - time.ticks_diff(time.ticks_ms(), start)
+        await asyncio.sleep_ms(max(0, remaining))
 
 
 def compute_duty(temp: float | None, dt_s: float) -> float:
@@ -210,11 +234,12 @@ def compute_duty(temp: float | None, dt_s: float) -> float:
 
 async def control_loop() -> None:
     """!
-    @brief Heater control task: read temperature, pick the duty and drive the SSR.
+    @brief Heater control task: take the latest temperature, pick the duty, drive the SSR.
 
     Each CONTROL_WINDOW_MS window the SSR is on for the duty percentage of the window
-    (time-proportioning). On any unexpected exception the heater is turned off and the
-    task exits, leaving the heater off until the board is reset.
+    (time-proportioning). A reading older than SENSOR_TIMEOUT_MS counts as a sensor fault.
+    On any unexpected exception the heater is turned off and the task exits, leaving the
+    heater off until the board is reset.
     """
     last_ms = time.ticks_add(time.ticks_ms(), -CONTROL_WINDOW_MS)
     try:
@@ -223,8 +248,12 @@ async def control_loop() -> None:
             dt_s = time.ticks_diff(window_start, last_ms) / 1000
             last_ms = window_start
 
-            temp = read_temperature()
-            state.temp = temp
+            temp = state.temp
+            if (
+                state.temp_ms is None
+                or time.ticks_diff(window_start, state.temp_ms) > SENSOR_TIMEOUT_MS
+            ):
+                temp = None  # Readings have stopped: treat as a sensor fault
             duty = compute_duty(temp, dt_s)
             state.duty = duty
 
@@ -349,7 +378,7 @@ def draw_text(wri: Writer, row: int, col: int, text: str) -> None:
     @param wri Writer for the font to use.
     @param row Top pixel row.
     @param col Left pixel column.
-    @param text Text to draw.
+    @param text Text to draw; anything past the right edge is clipped.
     """
     Writer.set_textpos(ssd, row, col)
     wri.printstring(text)
@@ -553,14 +582,14 @@ async def display_loop() -> None:
     """!
     @brief E-paper display task: redraw the current screen on demand and periodically.
 
-    Redraws after button presses (batched over INPUT_SETTLE_MS) or autotune events,
-    and otherwise every DISPLAY_INTERVAL_S seconds. Waits for each refresh to finish
-    shifting out the framebuffer before drawing again.
+    Redraws as soon as the panel is free after a button press, autotune event or change
+    in the shown temperature, and otherwise every DISPLAY_INTERVAL_S seconds. Presses
+    made while a refresh is running are shown together by the next one. The panel is
+    only refreshed when the image changed. Refreshes are partial, with a full one every
+    DISPLAY_FULL_REFRESH_EVERY (the first refresh is full and clears the panel).
     """
-    refresh(ssd, True)  # Clear the panel
-    await ssd.wait()
-
     while True:
+        await ssd.wait()  # Previous refresh must be finished
         state.redraw.clear()  # Requests made from here on trigger another redraw
         ssd.fill(0)
         if state.screen == SCREEN_SETPOINT:
@@ -570,25 +599,28 @@ async def display_loop() -> None:
         else:
             draw_main_screen()
 
-        await ssd.wait()  # Previous refresh must be finished
-        refresh(ssd)
-        await ssd.updated()  # Framebuffer copied out; safe to draw again
+        if ssd.changed():
+            ssd.show()
+            await ssd.updated()  # Framebuffer copied out; safe to draw again
 
         if not state.redraw.is_set():
             try:
                 await asyncio.wait_for(state.redraw.wait(), DISPLAY_INTERVAL_S)
             except asyncio.TimeoutError:
                 pass
-        await asyncio.sleep_ms(INPUT_SETTLE_MS)
 
 
 async def main() -> None:
     """!
-    @brief Program entry point: start the control and button tasks, run the display.
+    @brief Program entry point: start the sensor and button tasks, then (once there is
+    a first temperature reading) the control task, and run the display.
     """
-    asyncio.create_task(control_loop())
+    asyncio.create_task(sensor_loop())
     asyncio.create_task(buttons.run())
     asyncio.create_task(button_loop())
+    while state.temp_ms is None:
+        await asyncio.sleep_ms(10)
+    asyncio.create_task(control_loop())
     await display_loop()
 
 

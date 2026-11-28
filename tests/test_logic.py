@@ -224,3 +224,81 @@ def test_pid_output_limits() -> None:
     check(pid(20.0, dt=1.0) == 100, "far below setpoint should give 100%")
     pid.reset()
     check(pid(120.0, dt=1.0) == 0, "far above setpoint should give 0%")
+
+
+def test_display_full_and_partial_refresh_sequence() -> None:
+    """!
+    @brief The display driver refreshes as GxEPD2 does for this panel.
+
+    Full refresh first and after every full_every partial ones, using the built-in
+    waveform (0xF7); partial refreshes (0xCF) load the partial waveform once after each
+    full refresh and never touch the voltage, VCOM or ping-pong registers; after every
+    refresh both RAMs hold the image, sent inverted (framebuffer 1 = black, RAM 1 = white).
+    changed() reports whether the framebuffer differs from what was sent.
+    """
+    import uasyncio as asyncio
+    from lib.epaper2in9 import EPD
+
+    sent = []  # [command, data] pairs, as the panel receives them
+    dc_level = [0]
+
+    def dc(value=None):
+        if value is not None:
+            dc_level[0] = value
+        return dc_level[0]
+
+    def idle_pin(value=None):  # CS/RST output, and BUSY input that is never busy
+        return 0
+
+    class FakeSPI:
+        def write(self, buf) -> None:
+            if dc_level[0] == 0:
+                sent.append([buf[0], b""])
+            else:
+                sent[-1][1] += bytes(buf)
+
+    epd = EPD(FakeSPI(), idle_pin, dc, idle_pin, idle_pin, full_every=2)
+    image = b"\x7f" + b"\xff" * (128 * 296 // 8 - 1)  # Top-left pixel black, rest white
+
+    async def refresh(full: bool) -> str:
+        epd.fill(0)
+        epd.pixel(0, 0, 1)
+        check(epd.changed() == (epd._partials < 0), "changed() wrong before refresh")
+        sent.clear()
+        epd.show(full)
+        await epd.updated()
+        await epd.wait()
+        check(not epd.changed(), "changed() should be False after sending the image")
+
+        commands = [command for command, _ in sent]
+        for register in (0x03, 0x04, 0x2C, 0x37, 0x3F):
+            check(register not in commands, "register 0x{:02x} written".format(register))
+        activate = commands.index(0x20)
+        update = [data for command, data in sent[:activate] if command == 0x22]
+        ram_before = [c for c, d in sent[:activate] if c in (0x24, 0x26)]
+        ram_after = [c for c, d in sent[activate:] if c in (0x24, 0x26)]
+        check(ram_after == [0x26, 0x24], "RAMs not rewritten after refresh")
+        check(all(d == image for c, d in sent if c in (0x24, 0x26)), "wrong RAM image")
+        if update == [b"\xf7"]:
+            check(ram_before == [0x26, 0x24], "full refresh must write both RAMs first")
+            check(0x32 not in commands, "full refresh must use the built-in waveform")
+            return "full"
+        check(update == [b"\xcf"], "unexpected update mode {}".format(update))
+        check(ram_before == [0x24], "partial refresh must keep the previous image RAM")
+        luts = [d for c, d in sent if c == 0x32]
+        check(all(len(d) == 153 for d in luts), "partial waveform must be 153 LUT bytes")
+        return "partial+lut" if luts else "partial"
+
+    async def run() -> list:
+        modes = []
+        for full in (False,) * 6 + (True, False):
+            modes.append(await refresh(full))
+        return modes
+
+    modes = asyncio.run(run())
+    expected = [
+        "full", "partial+lut", "partial", "full", "partial+lut", "partial", "full",
+        "partial+lut",
+    ]
+    check(modes == expected, "refresh modes {}".format(modes))
+    check(sum(c == 0x12 for c, _ in sent) == 0, "panel reset again after the first refresh")

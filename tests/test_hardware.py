@@ -159,23 +159,26 @@ def test_relay_switches() -> None:
 
 def test_display_refreshes() -> None:
     """!
-    @brief The e-paper panel accepts a refresh and its BUSY line goes high then clears.
+    @brief The e-paper panel accepts a full and then a partial refresh, and its BUSY line
+    goes high then clears for each.
     """
     from color_setup import pbusy, ssd  # Imported here: allocates the framebuffer
     from gui.core.writer import Writer
     import gui.fonts.freesans20 as font
 
-    ssd.fill(0)
-    ssd.rect(0, 0, ssd.width, ssd.height, 1)
     wri = Writer(ssd, font, verbose=False)
-    Writer.set_textpos(ssd, 120, 4)
-    wri.printstring("ON-TARGET")
-    Writer.set_textpos(ssd, 144, 4)
-    wri.printstring("TEST")
 
-    async def _refresh() -> bool:
+    def draw(second_line: str) -> None:
+        ssd.fill(0)
+        ssd.rect(0, 0, ssd.width, ssd.height, 1)
+        Writer.set_textpos(ssd, 120, 4)
+        wri.printstring("ON-TARGET")
+        Writer.set_textpos(ssd, 144, 4)
+        wri.printstring(second_line)
+
+    async def _refresh(full: bool) -> bool:
         await ssd.wait()
-        ssd.show()
+        ssd.show(full)
         await ssd.updated()
         saw_busy = False
         start = time.ticks_ms()
@@ -184,11 +187,16 @@ def test_display_refreshes() -> None:
                 saw_busy = True
             elif saw_busy:
                 break
-            await asyncio.sleep_ms(20)
+            await asyncio.sleep_ms(5)
         await ssd.wait()
         return saw_busy
 
-    saw_busy = asyncio.run(_refresh())
-    check(saw_busy, "BUSY (GP13) never went high - check the display connection")
+    draw("FULL")
+    check(asyncio.run(_refresh(True)), "BUSY (GP13) never went high - check the display")
     if options["interactive"]:
-        print("      >>> The display should show a border and 'ON-TARGET TEST'")
+        print("      >>> The display should flash, then show a border and 'ON-TARGET FULL'")
+        time.sleep(2)
+    draw("PARTIAL")
+    check(asyncio.run(_refresh(False)), "BUSY never went high on a partial refresh")
+    if options["interactive"]:
+        print("      >>> Without flashing, 'FULL' should change to 'PARTIAL'")

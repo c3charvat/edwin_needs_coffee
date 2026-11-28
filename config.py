@@ -33,8 +33,10 @@ AUTOTUNE_CYCLES = 4
 AUTOTUNE_TIMEOUT_S = 3600.0
 
 CONTROL_WINDOW_MS = 1000  # SSR time-proportioning window: on for duty% of each window
-DISPLAY_INTERVAL_S = 60  # Periodic refresh; full e-paper refresh flashes the panel
-INPUT_SETTLE_MS = 400  # Batch rapid button presses into one refresh
+SENSOR_INTERVAL_MS = 200  # Temperature sampling period (one conversion takes ~55 ms)
+SENSOR_TIMEOUT_MS = 2000  # Heater off if no new temperature reading for this long
+DISPLAY_INTERVAL_S = 1  # Redraw at least this often (and at once when something changes)
+DISPLAY_FULL_REFRESH_EVERY = 120  # Partial refreshes between full ones (flash, clear ghosting)
 
 # Heater is forced off outside this range or on any sensor fault
 MIN_VALID_C = -20.0
@@ -57,6 +59,7 @@ BTN_SCREEN = "screen"
 BTN_PLUS = "plus"
 BTN_MINUS = "minus"
 BTN_ACCEPT = "accept"
+# GPIO numbers (GPn), not physical header pins: GP16-19 are physical pins 21, 22, 24, 25
 BUTTON_PINS: dict[str, int] = {
     BTN_SCREEN: 16,
     BTN_PLUS: 17,

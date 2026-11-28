@@ -1,9 +1,13 @@
 """!
 @brief Render main.py's e-paper screens to PNG files on the PC, without a Pico.
 
-Stubs out the MicroPython-only modules (framebuf, machine, uasyncio, color_setup, ...),
-imports main.py so its real drawing code runs, then draws each screen in a range of
-states (including worst-case long values) and saves them as PNGs plus a contact sheet.
+Stubs out the MicroPython-only modules (framebuf, uctypes, machine, uasyncio) with
+pure-Python stand-ins, then imports the real color_setup.py, display driver, nanogui fonts
+and main.py, so the actual drawing code runs. Each screen is drawn in a range of states
+(including worst-case long values) and sent through the driver's show(), as on the board
+(full refresh first, then partial ones). The commands the driver sends to the panel are
+captured and the RAM image decoded, so the PNGs show what the panel would display. The
+tool fails if that decoded image differs from the framebuffer or a refresh is malformed.
 
 Usage (from the repo root):
     .venv\\Scripts\\python tools\\preview_display.py [--out DIR] [--scale N]
@@ -18,14 +22,13 @@ import sys
 import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WIDTH, HEIGHT = 128, 296  # Portrait Pico-ePaper-2.9, as configured in color_setup.py
 sys.dont_write_bytecode = True  # Don't leave __pycache__ folders in the project
 
 # ---------------------------------------------------------------------------
-# framebuf / uctypes stubs (pure Python, monochrome formats only)
+# framebuf stub: pure Python, with MicroPython's pixel layouts
 # ---------------------------------------------------------------------------
 framebuf = types.ModuleType("framebuf")
-framebuf.MONO_VLSB, framebuf.MONO_HLSB, framebuf.MONO_HMSB = 0, 3, 4
+framebuf.MONO_VLSB, framebuf.MONO_HLSB, framebuf.MONO_HMSB, framebuf.GS2_HMSB = 0, 3, 4, 5
 
 
 class FrameBuffer:
@@ -35,32 +38,32 @@ class FrameBuffer:
 
     def __init__(self, buf, width, height, fmt, stride=None):
         self._fb_buf, self._fb_w, self._fb_h, self._fb_fmt = buf, width, height, fmt
-        self._fb_stride = stride or width
+        self._fb_stride = width if stride is None else stride
 
-    def _idx(self, x, y):
-        if self._fb_fmt == framebuf.MONO_VLSB:
-            return (y >> 3) * self._fb_stride + x, y & 7
-        i = y * ((self._fb_stride + 7) // 8) + (x >> 3)
-        return i, (7 - (x & 7)) if self._fb_fmt == framebuf.MONO_HLSB else (x & 7)
+    def _locate(self, x, y):
+        """Return (byte index, bit shift, mask) of a pixel."""
+        fmt, stride = self._fb_fmt, self._fb_stride
+        if fmt == framebuf.GS2_HMSB:
+            return (x + y * stride) >> 2, (x & 3) << 1, 0x03
+        if fmt == framebuf.MONO_VLSB:
+            return (y >> 3) * stride + x, y & 7, 0x01
+        index = ((stride + 7) & ~7) * y + x >> 3  # Rows padded to whole bytes, as MicroPython
+        return index, (7 - (x & 7)) if fmt == framebuf.MONO_HLSB else (x & 7), 0x01
 
     def pixel(self, x, y, c=None):
         if not (0 <= x < self._fb_w and 0 <= y < self._fb_h):
             return None
-        i, b = self._idx(x, y)
+        i, shift, mask = self._locate(x, y)
         if c is None:
-            return (self._fb_buf[i] >> b) & 1
-        if c:
-            self._fb_buf[i] |= 1 << b
-        else:
-            self._fb_buf[i] &= ~(1 << b) & 0xFF
+            return (self._fb_buf[i] >> shift) & mask
+        self._fb_buf[i] = (self._fb_buf[i] & ~(mask << shift) & 0xFF) | ((c & mask) << shift)
 
     def fill(self, c):
-        for i in range(len(self._fb_buf)):
-            self._fb_buf[i] = 0xFF if c else 0
+        self.fill_rect(0, 0, self._fb_w, self._fb_h, c)
 
     def fill_rect(self, x, y, w, h, c):
-        for yy in range(y, y + h):
-            for xx in range(x, x + w):
+        for yy in range(max(0, y), min(self._fb_h, y + h)):
+            for xx in range(max(0, x), min(self._fb_w, x + w)):
                 self.pixel(xx, yy, c)
 
     def rect(self, x, y, w, h, c):
@@ -78,25 +81,22 @@ class FrameBuffer:
 
 
 framebuf.FrameBuffer = FrameBuffer
-uctypes = types.ModuleType("uctypes")
-uctypes.bytearray_at = lambda addr, n: bytearray(n)
-uctypes.addressof = lambda obj: 0
 
 # ---------------------------------------------------------------------------
-# machine / uasyncio stubs
+# machine / uasyncio / time stubs
 # ---------------------------------------------------------------------------
 machine = types.ModuleType("machine")
 
 
 class Pin:
     """!
-    @brief Dummy GPIO pin; reads 1 (buttons released, as they use pull-ups).
+    @brief Dummy GPIO pin; reads 0 (so the display's BUSY line is never busy).
     """
 
     OUT, IN, PULL_UP, PULL_DOWN = 1, 0, 1, 2
 
-    def __init__(self, *args, **kwargs):
-        self._v = 1
+    def __init__(self, *args, value=0, **kwargs):
+        self._v = value
 
     def __call__(self, v=None):
         return self.value(v)
@@ -135,39 +135,12 @@ uasyncio.run = lambda coro: coro.close()  # Don't start main.py's tasks
 uasyncio.new_event_loop = lambda: None
 uasyncio.sleep_ms = lambda ms: _asyncio.sleep(ms / 1000)
 
-
-# ---------------------------------------------------------------------------
-# Display stub, replacing color_setup.py (same geometry and buffer format as the driver)
-# ---------------------------------------------------------------------------
-class SSD(FrameBuffer):
-    """!
-    @brief Stand-in for the ePaper2in9 driver in portrait mode.
-    """
-
-    def __init__(self, width, height):
-        self.width, self.height = width, height
-        super().__init__(bytearray(width * height // 8), width, height, framebuf.MONO_HLSB)
-
-    def show(self):
-        pass
-
-    @staticmethod
-    def rgb(r, g, b):
-        return int((r > 127) or (g > 127) or (b > 127))
-
-
-color_setup = types.ModuleType("color_setup")
-color_setup.SSD = SSD
-color_setup.ssd = SSD(WIDTH, HEIGHT)
+uctypes = types.ModuleType("uctypes")  # Imported by nanogui's writer.py
+uctypes.bytearray_at = lambda addr, n: bytearray(n)
+uctypes.addressof = lambda obj: 0
 
 sys.modules.update(
-    {
-        "framebuf": framebuf,
-        "uctypes": uctypes,
-        "machine": machine,
-        "uasyncio": uasyncio,
-        "color_setup": color_setup,
-    }
+    {"framebuf": framebuf, "machine": machine, "uasyncio": uasyncio, "uctypes": uctypes}
 )
 
 
@@ -206,45 +179,86 @@ def main() -> None:
     from lib.autotune import DONE, FAILED
 
     ssd, state = app.ssd, app.state
+    sent = []
+    real_command = ssd._command
+
+    def capture(command, data=None):
+        sent.append((command, None if data is None else bytes(data)))
+        real_command(command, data)
+
+    ssd._command = capture
     screens = [app.draw_main_screen, app.draw_setpoint_screen, app.draw_autotune_screen]
 
-    def render(name):
-        ssd.fill(0)
-        screens[state.screen]()
-        img = Image.new("L", (ssd.width, ssd.height), 255)
+    def panel_image():
+        """Check the refresh just sent and decode the panel's RAM image (bit 0 = black)."""
+        commands = [c for c, _ in sent]
+        activate = commands.index(0x20)
+        update = [d for c, d in sent[:activate] if c == 0x22]
+        assert [c for c in commands[activate:] if c in (0x24, 0x26)] == [0x26, 0x24], (
+            "RAMs not rewritten after the refresh"
+        )
+        images = {d for c, d in sent if c in (0x24, 0x26)}
+        assert len(images) == 1, "RAM writes differ"
+        if update == [b"\xf7"]:
+            mode = "full"
+        else:
+            assert update == [b"\xcf"], "unexpected update mode {}".format(update)
+            mode = "partial"
+        ram = images.pop()
+        stride = ssd.width // 8
+        img = Image.new("L", (ssd.width, ssd.height))
+        mismatches = 0
         for y in range(ssd.height):
             for x in range(ssd.width):
-                if ssd.pixel(x, y):  # 1 = black on the panel
-                    img.putpixel((x, y), 0)
+                white = (ram[y * stride + (x >> 3)] >> (7 - (x & 7))) & 1
+                mismatches += white == ssd.pixel(x, y)  # Framebuffer 1 = black
+                img.putpixel((x, y), 255 if white else 0)
+        if mismatches:
+            sys.exit("Driver output differs from the framebuffer at {} pixels".format(mismatches))
+        return img, mode
+
+    async def render(name):
+        ssd.fill(0)
+        screens[state.screen]()
+        await ssd.wait()
+        sent.clear()
+        ssd.show()
+        await ssd.updated()
+        await ssd.wait()
+        img, mode = panel_image()
         img = img.resize((ssd.width * args.scale, ssd.height * args.scale), Image.NEAREST)
         img.save(os.path.join(out, name + ".png"))
-        print("saved", name + ".png")
+        print("saved {}.png ({} refresh)".format(name, mode))
         return img
 
-    shots = []
-    state.screen = app.SCREEN_MAIN
-    state.temp, state.duty, state.message = 93.4, 45, "Heating"
-    shots.append(render("1_main"))
-    state.temp, state.duty, state.message = 120.5, 100, "Autotune: Heating to setpoint"
-    shots.append(render("1_main_long"))
-    state.temp, state.duty, state.message = None, 0, "TEMP OUT OF RANGE - heater off"
-    shots.append(render("1_main_fault"))
+    async def render_all():
+        shots = []
+        state.screen = app.SCREEN_MAIN
+        state.temp, state.duty, state.message = 93.4, 45, "Heating"
+        shots.append(await render("1_main"))
+        state.temp, state.duty, state.message = 120.5, 100, "Autotune: Heating to setpoint"
+        shots.append(await render("1_main_long"))
+        state.temp, state.duty, state.message = None, 0, "TEMP OUT OF RANGE - heater off"
+        shots.append(await render("1_main_fault"))
 
-    state.screen = app.SCREEN_SETPOINT
-    state.temp, state.duty = 93.4, 45
-    state.pending_setpoint, state.notice = 120.0, "Setpoint saved"
-    shots.append(render("2_setpoint"))
+        state.screen = app.SCREEN_SETPOINT
+        state.temp, state.duty = 93.4, 45
+        state.pending_setpoint, state.notice = 120.0, "Setpoint saved"
+        shots.append(await render("2_setpoint"))
 
-    state.screen = app.SCREEN_AUTOTUNE
-    state.notice, state.tuner = "", None
-    shots.append(render("3_autotune_ready"))
-    state.tuner = FakeTuner("running", True, "Heating to setpoint")
-    shots.append(render("3_autotune_running"))
-    state.tuner = FakeTuner(DONE, False, "Done", (123.45, 1.2345, 100.0))
-    state.temp, state.duty, state.notice = 120.5, 100, "New gains discarded"
-    shots.append(render("3_autotune_done"))
-    state.tuner = FakeTuner(FAILED, False, "Stopped: temp out of range")
-    shots.append(render("3_autotune_failed"))
+        state.screen = app.SCREEN_AUTOTUNE
+        state.notice, state.tuner = "", None
+        shots.append(await render("3_autotune_ready"))
+        state.tuner = FakeTuner("running", True, "Heating to setpoint")
+        shots.append(await render("3_autotune_running"))
+        state.tuner = FakeTuner(DONE, False, "Done", (123.45, 1.2345, 100.0))
+        state.temp, state.duty, state.notice = 120.5, 100, "New gains discarded"
+        shots.append(await render("3_autotune_done"))
+        state.tuner = FakeTuner(FAILED, False, "Stopped: temp out of range")
+        shots.append(await render("3_autotune_failed"))
+        return shots
+
+    shots = _asyncio.run(render_all())
 
     gap = 10
     sheet = Image.new(

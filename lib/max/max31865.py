@@ -5,6 +5,7 @@
 
 import math
 import time
+import uasyncio as asyncio
 from machine import Pin, SPI, SoftSPI
 
 # Callendar-Van Dusen coefficients (IEC 60751)
@@ -167,6 +168,19 @@ class MAX31865:
     # RTD measurement
     # -------------------------
 
+    def _conversion_us(self) -> int:
+        # One-shot conversion time for the mains filter, plus the bias settling time
+        return (62500 if self.is_filt_50 else 52000) + self.t_rc_delay
+
+    def _read_rtd_result(self) -> int:
+        msb = self.read_reg(self.RTD_MSB_REG)
+        lsb = self.read_reg(self.RTD_LSB_REG)
+
+        raw = (msb << 8) | lsb
+
+        # MAX31865 RTD data occupies bits 15:1
+        return raw >> 1
+
     def read_rtd(self) -> int:
 
         self.clear_fault()
@@ -175,20 +189,27 @@ class MAX31865:
         try:
             self.update_reg(self.CONFIG_REG, self.ONE_SHOT, True)
 
-            if self.is_filt_50:
-                delay = 62500 + self.t_rc_delay
-            else:
-                delay = 52000 + self.t_rc_delay
+            time.sleep_us(self._conversion_us())
 
-            time.sleep_us(delay)
+            return self._read_rtd_result()
 
-            msb = self.read_reg(self.RTD_MSB_REG)
-            lsb = self.read_reg(self.RTD_LSB_REG)
+        finally:
+            self.enable_bias(False)
 
-            raw = (msb << 8) | lsb
+    async def read_rtd_async(self) -> int:
+        """!
+        @brief As read_rtd(), but yields to other uasyncio tasks during the conversion.
+        @return Raw 15-bit RTD value.
+        """
+        self.clear_fault()
+        self.enable_bias(True)
 
-            # MAX31865 RTD data occupies bits 15:1
-            return raw >> 1
+        try:
+            self.update_reg(self.CONFIG_REG, self.ONE_SHOT, True)
+
+            await asyncio.sleep_ms((self._conversion_us() + 999) // 1000)
+
+            return self._read_rtd_result()
 
         finally:
             self.enable_bias(False)
@@ -196,5 +217,15 @@ class MAX31865:
     def read_resistance(self, rref: float = 430.0) -> float:
 
         raw = self.read_rtd()
+
+        return (raw / 32768.0) * rref
+
+    async def read_resistance_async(self, rref: float = 430.0) -> float:
+        """!
+        @brief As read_resistance(), but yields to other uasyncio tasks during the conversion.
+        @param rref Reference resistor in ohms.
+        @return RTD resistance in ohms.
+        """
+        raw = await self.read_rtd_async()
 
         return (raw / 32768.0) * rref
