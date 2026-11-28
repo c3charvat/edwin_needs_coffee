@@ -139,15 +139,11 @@ class MAX31865:
 
     def auto_convert(self, enable: bool = True) -> None:
 
-        self.update_reg(
-            self.CONFIG_REG, self.MODE_AUTO if enable else self.MODE_OFF, enable
-        )
+        self.update_reg(self.CONFIG_REG, self.MODE_AUTO if enable else self.MODE_OFF, enable)
 
     def enable_50hz(self, enable: bool = True) -> None:
 
-        self.update_reg(
-            self.CONFIG_REG, self.FILTER_50HZ if enable else self.FILTER_60HZ, enable
-        )
+        self.update_reg(self.CONFIG_REG, self.FILTER_50HZ if enable else self.FILTER_60HZ, enable)
 
     def set_wires(self, three_wire: bool = True) -> None:
 

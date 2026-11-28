@@ -8,14 +8,17 @@ import os
 from config import (
     AUTOTUNE_RULE,
     INTEGRAL_BAND_C,
-    SETPOINT_MAX_C,
-    SETPOINT_MIN_C,
+    MAX_SAFE_C,
+    MODE_COFFEE,
+    MODE_STEAM,
+    MODE_SWITCH_CLOSED_MODE,
+    MODES,
     SETPOINT_STEP_C,
 )
 from lib.autotune import DONE, FAILED, RelayAutotune
 from lib.max.max31865 import pt100_to_celsius
 from lib.pid import PID
-from lib.settings import Settings, snap_and_clamp
+from lib.settings import Settings, check_modes, snap_and_clamp
 from tests.testkit import check, check_close
 
 _TEST_SETTINGS = "/test_settings.json"
@@ -104,40 +107,96 @@ def test_pt100_fault_values_are_out_of_range() -> None:
 
 def test_setpoint_snap_and_clamp() -> None:
     """!
-    @brief Setpoints snap to the step size and stay within the configured range.
+    @brief Setpoints snap to the step size and stay within each mode's configured range.
     """
-    args = (SETPOINT_MIN_C, SETPOINT_MAX_C, SETPOINT_STEP_C)
-    check_close(snap_and_clamp(93.3, *args), 93.5, 1e-6, "snap 93.3")
-    check_close(snap_and_clamp(93.2, *args), 93.0, 1e-6, "snap 93.2")
-    check_close(snap_and_clamp(SETPOINT_MIN_C - 10, *args), SETPOINT_MIN_C, 1e-6, "below min")
-    check_close(snap_and_clamp(SETPOINT_MAX_C + 10, *args), SETPOINT_MAX_C, 1e-6, "above max")
-    value = SETPOINT_MIN_C
-    for _ in range(int((SETPOINT_MAX_C - SETPOINT_MIN_C) / SETPOINT_STEP_C) + 5):
-        value = snap_and_clamp(value + SETPOINT_STEP_C, *args)
-    check_close(value, SETPOINT_MAX_C, 1e-6, "after repeated + presses")
+    check_close(snap_and_clamp(93.3, 85.0, 120.0, 0.5), 93.5, 1e-6, "snap 93.3")
+    check_close(snap_and_clamp(93.2, 85.0, 120.0, 0.5), 93.0, 1e-6, "snap 93.2")
+    for name, mode in MODES.items():
+        low, high = mode["setpoint_min"], mode["setpoint_max"]
+        args = (low, high, SETPOINT_STEP_C)
+        check_close(snap_and_clamp(low - 10, *args), low, 1e-6, name + " below min")
+        check_close(snap_and_clamp(high + 10, *args), high, 1e-6, name + " above max")
+        value = low
+        for _ in range(int((high - low) / SETPOINT_STEP_C) + 5):
+            value = snap_and_clamp(value + SETPOINT_STEP_C, *args)
+        check_close(value, high, 1e-6, name + " after repeated + presses")
+
+
+def test_mode_config_is_valid() -> None:
+    """!
+    @brief config.MODES passes the startup check, and the check rejects bad tables.
+    """
+    check_modes(MODES, MODE_SWITCH_CLOSED_MODE, MAX_SAFE_C)
+
+    def rejected(modes: dict, closed_mode: str = MODE_STEAM) -> bool:
+        try:
+            check_modes(modes, closed_mode, 140.0)
+        except ValueError:
+            return True
+        return False
+
+    def mode(setpoint: float, low: float, high: float) -> dict:
+        return {"setpoint": setpoint, "setpoint_min": low, "setpoint_max": high}
+
+    good = {MODE_COFFEE: mode(93, 85, 120), MODE_STEAM: mode(125, 110, 130)}
+    check(not rejected(good), "valid table rejected")
+    check(rejected(good, "espresso"), "unknown closed mode accepted")
+    check(rejected({MODE_COFFEE: mode(93, 85, 120)}), "single mode accepted")
+    check(rejected({MODE_COFFEE: mode(93, 85, 120), MODE_STEAM: mode(125, 110, 140)}), "setpoint_max at MAX_SAFE_C accepted")
+    check(rejected({MODE_COFFEE: mode(80, 85, 120), MODE_STEAM: mode(125, 110, 130)}), "default setpoint below its range accepted")
+
+
+_DEFAULTS = {MODE_COFFEE: (93.0, 4.0, 0.05, 10.0), MODE_STEAM: (125.0, 6.0, 0.08, 12.0)}
 
 
 def test_settings_save_and_load() -> None:
     """!
-    @brief Settings survive a save/load round trip, including overwriting an existing file.
+    @brief Each mode's settings survive a save/load round trip independently, including
+    overwriting an existing file.
     """
     _remove(_TEST_SETTINGS)
     try:
-        saved = Settings(_TEST_SETTINGS, 93.0, 1.0, 2.0, 3.0)
+        saved = Settings(_TEST_SETTINGS, _DEFAULTS, legacy_mode=MODE_COFFEE)
         check(not saved.load(), "load() should return False when no file exists")
-        saved.setpoint, saved.kp, saved.ki, saved.kd = 95.5, 11.5, 0.035, 270.0
+        coffee, steam = saved.modes[MODE_COFFEE], saved.modes[MODE_STEAM]
+        coffee.setpoint, coffee.kp, coffee.ki, coffee.kd = 95.5, 11.5, 0.035, 270.0
+        steam.setpoint, steam.kp, steam.ki, steam.kd = 127.5, 7.25, 0.125, 30.0
         saved.save()
         saved.save()  # Second save must replace the existing file
 
-        loaded = Settings(_TEST_SETTINGS, 0.0, 0.0, 0.0, 0.0)
+        zeros = {name: (0.0, 0.0, 0.0, 0.0) for name in _DEFAULTS}
+        loaded = Settings(_TEST_SETTINGS, zeros, legacy_mode=MODE_COFFEE)
         check(loaded.load(), "load() should return True after save()")
-        check_close(loaded.setpoint, 95.5, 1e-4, "setpoint")
-        check_close(loaded.kp, 11.5, 1e-4, "kp")
-        check_close(loaded.ki, 0.035, 1e-6, "ki")
-        check_close(loaded.kd, 270.0, 1e-3, "kd")
+        for name, expected in (
+            (MODE_COFFEE, (95.5, 11.5, 0.035, 270.0)),
+            (MODE_STEAM, (127.5, 7.25, 0.125, 30.0)),
+        ):
+            mode = loaded.modes[name]
+            got = (mode.setpoint, mode.kp, mode.ki, mode.kd)
+            for key, value, want in zip(("setpoint", "kp", "ki", "kd"), got, expected):
+                check_close(value, want, 1e-4, name + " " + key)
     finally:
         _remove(_TEST_SETTINGS)
         _remove(_TEST_SETTINGS + ".tmp")
+
+
+def test_settings_load_file_from_before_modes() -> None:
+    """!
+    @brief A settings file from before modes existed loads into the legacy (coffee) mode
+    only, leaving the steam defaults.
+    """
+    try:
+        with open(_TEST_SETTINGS, "w") as f:
+            f.write('{"setpoint": 94.5, "kp": 5.0, "ki": 0.06, "kd": 11.0}')
+        settings = Settings(_TEST_SETTINGS, _DEFAULTS, legacy_mode=MODE_COFFEE)
+        check(settings.load(), "old file should load")
+        coffee, steam = settings.modes[MODE_COFFEE], settings.modes[MODE_STEAM]
+        check_close(coffee.setpoint, 94.5, 1e-6, "coffee setpoint from old file")
+        check_close(coffee.kd, 11.0, 1e-6, "coffee kd from old file")
+        check_close(steam.setpoint, 125.0, 1e-6, "steam setpoint keeps default")
+        check_close(steam.kp, 6.0, 1e-6, "steam kp keeps default")
+    finally:
+        _remove(_TEST_SETTINGS)
 
 
 def test_settings_reject_bad_values() -> None:
@@ -146,13 +205,18 @@ def test_settings_reject_bad_values() -> None:
     """
     try:
         with open(_TEST_SETTINGS, "w") as f:
-            f.write('{"setpoint": "hot", "kp": true, "ki": 0.2}')
-        settings = Settings(_TEST_SETTINGS, 93.0, 4.0, 0.05, 10.0)
+            f.write('{"coffee": {"setpoint": "hot", "kp": true, "ki": 0.2}, "steam": 5}')
+        settings = Settings(_TEST_SETTINGS, _DEFAULTS, legacy_mode=MODE_COFFEE)
         check(settings.load(), "a readable file should load")
-        check_close(settings.setpoint, 93.0, 1e-6, "setpoint (string ignored)")
-        check_close(settings.kp, 4.0, 1e-6, "kp (bool ignored)")
-        check_close(settings.ki, 0.2, 1e-6, "ki (valid number used)")
+        coffee = settings.modes[MODE_COFFEE]
+        check_close(coffee.setpoint, 93.0, 1e-6, "setpoint (string ignored)")
+        check_close(coffee.kp, 4.0, 1e-6, "kp (bool ignored)")
+        check_close(coffee.ki, 0.2, 1e-6, "ki (valid number used)")
+        check_close(settings.modes[MODE_STEAM].setpoint, 125.0, 1e-6, "steam (not a dict)")
 
+        with open(_TEST_SETTINGS, "w") as f:
+            f.write("[1, 2]")
+        check(not settings.load(), "JSON that is not an object should not load")
         with open(_TEST_SETTINGS, "w") as f:
             f.write("{not json")
         check(not settings.load(), "corrupt JSON should not load")
@@ -297,7 +361,13 @@ def test_display_full_and_partial_refresh_sequence() -> None:
 
     modes = asyncio.run(run())
     expected = [
-        "full", "partial+lut", "partial", "full", "partial+lut", "partial", "full",
+        "full",
+        "partial+lut",
+        "partial",
+        "full",
+        "partial+lut",
+        "partial",
+        "full",
         "partial+lut",
     ]
     check(modes == expected, "refresh modes {}".format(modes))

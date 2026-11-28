@@ -23,10 +23,6 @@ from config import (
     BTN_SCREEN,
     BUTTON_PINS,
     CONTROL_WINDOW_MS,
-    DEFAULT_KD,
-    DEFAULT_KI,
-    DEFAULT_KP,
-    DEFAULT_SETPOINT_C,
     DISPLAY_INTERVAL_S,
     INTEGRAL_BAND_C,
     MAX_CS_PIN,
@@ -35,14 +31,17 @@ from config import (
     MAX_SAFE_C,
     MAX_SCK_PIN,
     MIN_VALID_C,
+    MODE_COFFEE,
+    MODE_SWITCH_CLOSED_MODE,
+    MODE_SWITCH_DEBOUNCE_MS,
+    MODE_SWITCH_PIN,
+    MODES,
     R0_OHMS,
     RELAY_ACTIVE_HIGH,
     RELAY_PIN,
     RREF_OHMS,
     SENSOR_INTERVAL_MS,
     SENSOR_TIMEOUT_MS,
-    SETPOINT_MAX_C,
-    SETPOINT_MIN_C,
     SETPOINT_STEP_C,
     SETTINGS_PATH,
 )
@@ -50,7 +49,9 @@ from lib.autotune import DONE, RelayAutotune
 from lib.buttons import ButtonPad
 from lib.max.max31865 import MAX31865, pt100_to_celsius
 from lib.pid import PID
-from lib.settings import Settings, snap_and_clamp
+from lib.settings import ModeSettings, Settings, check_modes, snap_and_clamp
+
+check_modes(MODES, MODE_SWITCH_CLOSED_MODE, MAX_SAFE_C)  # Refuse to run with a bad config
 
 SCREEN_MAIN = 0
 SCREEN_SETPOINT = 1
@@ -60,9 +61,7 @@ SCREEN_COUNT = 3
 # ---------------------------------------------------------------------------
 # Hardware
 # ---------------------------------------------------------------------------
-relay: machine.Pin = machine.Pin(
-    RELAY_PIN, machine.Pin.OUT, value=0 if RELAY_ACTIVE_HIGH else 1
-)
+relay: machine.Pin = machine.Pin(RELAY_PIN, machine.Pin.OUT, value=0 if RELAY_ACTIVE_HIGH else 1)
 
 
 def set_heater(on: bool) -> None:
@@ -91,6 +90,19 @@ rtd: MAX31865 = MAX31865(spi=spi_max, cs=MAX_CS_PIN, wires=2, filter_frequency=6
 
 buttons: ButtonPad = ButtonPad(BUTTON_PINS, repeat=(BTN_PLUS, BTN_MINUS))
 
+mode_switch: machine.Pin = machine.Pin(MODE_SWITCH_PIN, machine.Pin.IN, machine.Pin.PULL_UP)
+MODE_SWITCH_OPEN_MODE: str = [name for name in MODES if name != MODE_SWITCH_CLOSED_MODE][0]
+
+
+def read_mode_switch() -> str:
+    """!
+    @brief Read the coffee/steam mode switch (no debouncing).
+    @return MODE_SWITCH_CLOSED_MODE if the switch is closed (pin pulled to GND),
+            otherwise the other mode.
+    """
+    return MODE_SWITCH_CLOSED_MODE if mode_switch.value() == 0 else MODE_SWITCH_OPEN_MODE
+
+
 wri_small: Writer = Writer(ssd, font_small, verbose=False)
 wri_medium: Writer = Writer(ssd, font_medium, verbose=False)
 wri_large: Writer = Writer(ssd, font_large, verbose=False)
@@ -101,53 +113,113 @@ for _wri in (wri_small, wri_medium, wri_large):
 # ---------------------------------------------------------------------------
 # Settings, controller and shared state
 # ---------------------------------------------------------------------------
-def clamp_setpoint(value: float) -> float:
+def clamp_setpoint(mode: str, value: float) -> float:
     """!
-    @brief Limit a setpoint to the allowed range and snap it to the step size.
+    @brief Limit a setpoint to a mode's allowed range and snap it to the step size.
+    @param mode Mode name (key of MODES).
     @param value Requested setpoint in degrees C.
-    @return The setpoint within SETPOINT_MIN_C..SETPOINT_MAX_C, rounded to SETPOINT_STEP_C.
+    @return The setpoint within the mode's setpoint_min..setpoint_max, rounded to
+            SETPOINT_STEP_C.
     """
-    return snap_and_clamp(value, SETPOINT_MIN_C, SETPOINT_MAX_C, SETPOINT_STEP_C)
+    limits = MODES[mode]
+    return snap_and_clamp(value, limits["setpoint_min"], limits["setpoint_max"], SETPOINT_STEP_C)
 
 
+# A settings file from before modes existed holds the coffee setpoint and gains
 settings: Settings = Settings(
-    SETTINGS_PATH, DEFAULT_SETPOINT_C, DEFAULT_KP, DEFAULT_KI, DEFAULT_KD
+    SETTINGS_PATH,
+    {name: (mode["setpoint"], mode["kp"], mode["ki"], mode["kd"]) for name, mode in MODES.items()},
+    legacy_mode=MODE_COFFEE,
 )
 settings.load()
-settings.setpoint = clamp_setpoint(settings.setpoint)
-
-# dt is passed explicitly on each call (from ticks_diff), so ticks wraparound is not an issue
-pid: PID = PID(
-    settings.kp,
-    settings.ki,
-    settings.kd,
-    setpoint=settings.setpoint,
-    sample_time=None,
-    output_limits=(0, 100),
-)
+for _name, _mode in settings.modes.items():
+    _mode.setpoint = clamp_setpoint(_name, _mode.setpoint)
 
 
 class AppState:
     """!
-    @brief State shared between the sensor, control, button and display tasks.
+    @brief State shared between the sensor, mode, control, button and display tasks.
     """
 
     def __init__(self) -> None:
         """!
-        @brief Initialise to the main screen with no autotune running.
+        @brief Initialise to the main screen in the switch's mode, with no autotune.
         """
+        self.mode: str = read_mode_switch()
         self.temp: float | None = None
         self.temp_ms: int | None = None  # ticks_ms() of the latest reading; None = none yet
         self.duty: float = 0.0
         self.message: str = "Starting"
         self.screen: int = SCREEN_MAIN
-        self.pending_setpoint: float = settings.setpoint
+        self.pending_setpoint: float = settings.modes[self.mode].setpoint
         self.notice: str = ""
         self.tuner: RelayAutotune | None = None
         self.redraw: asyncio.Event = asyncio.Event()
 
 
 state: AppState = AppState()
+
+
+def active() -> ModeSettings:
+    """!
+    @brief Settings of the current mode.
+    """
+    return settings.modes[state.mode]
+
+
+# dt is passed explicitly on each call (from ticks_diff), so ticks wraparound is not an issue
+pid: PID = PID(
+    active().kp,
+    active().ki,
+    active().kd,
+    setpoint=active().setpoint,
+    sample_time=None,
+    output_limits=(0, 100),
+)
+
+
+def set_mode(mode: str) -> None:
+    """!
+    @brief Switch to another mode: load its setpoint and gains into the PID.
+
+    The PID is reset so nothing carries over from the other mode. A running autotune is
+    stopped and an unapplied autotune result discarded, as they belong to the old mode.
+    The setpoint screen's pending value is reset to the new mode's setpoint.
+
+    @param mode Mode name (key of MODES).
+    """
+    if mode == state.mode:
+        return
+    state.mode = mode
+    mode_settings = active()
+    pid.tunings = (mode_settings.kp, mode_settings.ki, mode_settings.kd)
+    pid.setpoint = mode_settings.setpoint
+    pid.reset()
+    state.pending_setpoint = mode_settings.setpoint
+    tuner = state.tuner
+    if tuner is not None and tuner.running:
+        tuner.abort("Stopped: mode changed")
+    elif tuner is not None and tuner.state == DONE:
+        state.tuner = None
+        state.notice = "New gains discarded (mode changed)"
+    state.redraw.set()
+
+
+async def mode_loop() -> None:
+    """!
+    @brief Mode switch task: change mode once the switch reads the same new position for
+    MODE_SWITCH_DEBOUNCE_MS.
+    """
+    candidate = state.mode
+    since = time.ticks_ms()
+    while True:
+        await asyncio.sleep_ms(10)
+        reading = read_mode_switch()
+        if reading != candidate:
+            candidate = reading
+            since = time.ticks_ms()
+        elif candidate != state.mode and time.ticks_diff(time.ticks_ms(), since) >= MODE_SWITCH_DEBOUNCE_MS:
+            set_mode(candidate)
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +298,7 @@ def compute_duty(temp: float | None, dt_s: float) -> float:
     if not pid.auto_mode:
         pid.set_auto_mode(True, last_output=0.0)
     in_band = abs(pid.setpoint - temp) < INTEGRAL_BAND_C
-    pid.Ki = settings.ki if in_band else 0.0
+    pid.Ki = active().ki if in_band else 0.0
     duty = pid(temp, dt=dt_s) or 0.0
     state.message = "Heating" if duty > 0 else "Holding"
     return duty
@@ -249,10 +321,7 @@ async def control_loop() -> None:
             last_ms = window_start
 
             temp = state.temp
-            if (
-                state.temp_ms is None
-                or time.ticks_diff(window_start, state.temp_ms) > SENSOR_TIMEOUT_MS
-            ):
+            if state.temp_ms is None or time.ticks_diff(window_start, state.temp_ms) > SENSOR_TIMEOUT_MS:
                 temp = None  # Readings have stopped: treat as a sensor fault
             duty = compute_duty(temp, dt_s)
             state.duty = duty
@@ -263,9 +332,7 @@ async def control_loop() -> None:
                 await asyncio.sleep_ms(on_ms)
             set_heater(False)
 
-            remaining = CONTROL_WINDOW_MS - time.ticks_diff(
-                time.ticks_ms(), window_start
-            )
+            remaining = CONTROL_WINDOW_MS - time.ticks_diff(time.ticks_ms(), window_start)
             if remaining > 0:
                 await asyncio.sleep_ms(remaining)
     except Exception as e:
@@ -295,22 +362,23 @@ def save_settings(success_notice: str) -> None:
 
 def handle_setpoint_button(name: str) -> None:
     """!
-    @brief Setpoint screen: +/- adjust the pending setpoint, accept applies and saves it.
+    @brief Setpoint screen: +/- adjust the pending setpoint of the current mode, accept
+    applies and saves it.
     @param name Pressed button name.
     """
     if name == BTN_PLUS:
-        state.pending_setpoint = clamp_setpoint(state.pending_setpoint + SETPOINT_STEP_C)
+        state.pending_setpoint = clamp_setpoint(state.mode, state.pending_setpoint + SETPOINT_STEP_C)
     elif name == BTN_MINUS:
-        state.pending_setpoint = clamp_setpoint(state.pending_setpoint - SETPOINT_STEP_C)
+        state.pending_setpoint = clamp_setpoint(state.mode, state.pending_setpoint - SETPOINT_STEP_C)
     elif name == BTN_ACCEPT:
-        settings.setpoint = state.pending_setpoint
-        pid.setpoint = settings.setpoint
+        active().setpoint = state.pending_setpoint
+        pid.setpoint = active().setpoint
         save_settings("Setpoint saved")
 
 
 def handle_autotune_button(name: str) -> None:
     """!
-    @brief Autotune screen actions, depending on the autotune state.
+    @brief Autotune screen actions for the current mode, depending on the autotune state.
 
     Idle or failed: accept starts a run (minus clears a failure). Running: minus
     cancels. Done: accept applies and saves the new gains, minus discards them.
@@ -323,7 +391,8 @@ def handle_autotune_button(name: str) -> None:
             tuner.abort("Cancelled")
     elif tuner is not None and tuner.state == DONE:
         if name == BTN_ACCEPT:
-            settings.kp, settings.ki, settings.kd = tuner.kp, tuner.ki, tuner.kd
+            mode_settings = active()
+            mode_settings.kp, mode_settings.ki, mode_settings.kd = tuner.kp, tuner.ki, tuner.kd
             pid.tunings = (tuner.kp, tuner.ki, tuner.kd)
             pid.reset()
             state.tuner = None
@@ -333,7 +402,7 @@ def handle_autotune_button(name: str) -> None:
             state.notice = "New gains discarded"
     elif name == BTN_ACCEPT:
         state.tuner = RelayAutotune(
-            settings.setpoint,
+            active().setpoint,
             hysteresis=AUTOTUNE_HYSTERESIS_C,
             cycles=AUTOTUNE_CYCLES,
             timeout_s=AUTOTUNE_TIMEOUT_S,
@@ -352,7 +421,7 @@ def handle_button(name: str) -> None:
     if name == BTN_SCREEN:
         state.screen = (state.screen + 1) % SCREEN_COUNT
         if state.screen == SCREEN_SETPOINT:
-            state.pending_setpoint = settings.setpoint
+            state.pending_setpoint = active().setpoint
     elif state.screen == SCREEN_SETPOINT:
         handle_setpoint_button(name)
     elif state.screen == SCREEN_AUTOTUNE:
@@ -456,10 +525,11 @@ def draw_footer(lines: list[str]) -> None:
 
 def draw_header(title: str) -> None:
     """!
-    @brief Draw the screen title and page number along the top.
-    @param title Screen title.
+    @brief Draw the current mode and screen title, and the page number, along the top.
+    @param title Screen title, e.g. "setpoint"; empty for just the mode.
     """
-    draw_text(wri_small, 2, MARGIN, title)
+    label = MODES[state.mode]["label"]
+    draw_text(wri_small, 2, MARGIN, label + " " + title if title else label + " mode")
     page = "{}/{}".format(state.screen + 1, SCREEN_COUNT)
     draw_text(wri_small, 2, ssd.width - wri_small.stringlen(page) - MARGIN, page)
 
@@ -518,7 +588,7 @@ def draw_main_screen() -> None:
     """!
     @brief Draw the main screen: temperature, setpoint, heater duty and status.
     """
-    draw_header("Temperature")
+    draw_header("")
     row = draw_reading(VALUE_ROW, state.temp) + SECTION_GAP
     row = draw_field(row, "Target", "{:.1f} C".format(pid.setpoint)) + SECTION_GAP
     row = draw_field(row, "Heater", "{:d}%".format(int(state.duty))) + SECTION_GAP
@@ -527,11 +597,11 @@ def draw_main_screen() -> None:
 
 def draw_setpoint_screen() -> None:
     """!
-    @brief Draw the setpoint screen: the pending value and the saved value.
+    @brief Draw the setpoint screen: the pending value and the saved value of the mode.
     """
-    draw_header("Set temperature")
+    draw_header("setpoint")
     row = draw_reading(VALUE_ROW, state.pending_setpoint) + SECTION_GAP
-    row = draw_field(row, "Saved", "{:.1f} C".format(settings.setpoint)) + SECTION_GAP
+    row = draw_field(row, "Saved", "{:.1f} C".format(active().setpoint)) + SECTION_GAP
     draw_wrapped(wri_small, row, state.notice)
     draw_footer(["+/- adjust", "OK save", "SCREEN next"])
 
@@ -540,7 +610,7 @@ def draw_autotune_screen() -> None:
     """!
     @brief Draw the autotune screen: run status, current/new gains and available actions.
     """
-    draw_header("PID autotune")
+    draw_header("autotune")
     tuner = state.tuner
     if tuner is None:
         status = "Ready"
@@ -561,7 +631,7 @@ def draw_autotune_screen() -> None:
     draw_lines(
         wri_small,
         row + wri_small.height + LINE_GAP,
-        gain_lines(settings.kp, settings.ki, settings.kd),
+        gain_lines(active().kp, active().ki, active().kd),
     )
     if tuner is not None and tuner.state == DONE:
         draw_text(wri_small, row, GAINS_COL, "New")
@@ -612,10 +682,11 @@ async def display_loop() -> None:
 
 async def main() -> None:
     """!
-    @brief Program entry point: start the sensor and button tasks, then (once there is
-    a first temperature reading) the control task, and run the display.
+    @brief Program entry point: start the sensor, mode switch and button tasks, then
+    (once there is a first temperature reading) the control task, and run the display.
     """
     asyncio.create_task(sensor_loop())
+    asyncio.create_task(mode_loop())
     asyncio.create_task(buttons.run())
     asyncio.create_task(button_loop())
     while state.temp_ms is None:

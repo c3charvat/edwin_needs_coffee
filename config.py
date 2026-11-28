@@ -9,17 +9,41 @@ RELAY_PIN = 15  # TODO: placeholder GPIO driving the SSR input
 RELAY_ACTIVE_HIGH = True
 
 # ---------------------------------------------------------------------------
-# Setpoint and PID
+# Modes: coffee and steam, each with its own setpoint and PID gains
 # ---------------------------------------------------------------------------
-# Defaults used until settings are saved from the UI
-DEFAULT_SETPOINT_C = 93.0
-# PID output is heater duty in percent (0-100). Use the autotune screen to tune these.
-DEFAULT_KP = 4.0
-DEFAULT_KI = 0.05
-DEFAULT_KD = 10.0
+MODE_COFFEE = "coffee"
+MODE_STEAM = "steam"
 
-SETPOINT_MIN_C = 85.0
-SETPOINT_MAX_C = 120.0
+# Mode switch: GPIO -> switch -> GND (internal pull-up). GP20 is physical pin 26.
+MODE_SWITCH_PIN = 20
+MODE_SWITCH_CLOSED_MODE = MODE_STEAM  # Mode while the switch is closed; open = the other
+MODE_SWITCH_DEBOUNCE_MS = 50  # Switch must read the same for this long to change mode
+
+# Per mode: screen label, default setpoint and allowed setpoint range (C), and default
+# PID gains. The defaults are used until settings are saved from the UI. PID output is
+# heater duty in percent (0-100); use the autotune screen in each mode to tune its gains.
+# Every setpoint_max must be below MAX_SAFE_C (checked at startup).
+MODES: dict[str, dict] = {
+    MODE_COFFEE: {
+        "label": "Coffee",
+        "setpoint": 93.0,
+        "setpoint_min": 85.0,
+        "setpoint_max": 120.0,
+        "kp": 4.0,
+        "ki": 0.05,
+        "kd": 10.0,
+    },
+    MODE_STEAM: {
+        "label": "Steam",
+        "setpoint": 125.0,
+        "setpoint_min": 110.0,
+        "setpoint_max": 130.0,
+        "kp": 4.0,
+        "ki": 0.05,
+        "kd": 10.0,
+    },
+}
+
 SETPOINT_STEP_C = 0.5
 
 # Integral only accumulates within this band around the setpoint (prevents warm-up
@@ -38,9 +62,9 @@ SENSOR_TIMEOUT_MS = 2000  # Heater off if no new temperature reading for this lo
 DISPLAY_INTERVAL_S = 1  # Redraw at least this often (and at once when something changes)
 DISPLAY_FULL_REFRESH_EVERY = 120  # Partial refreshes between full ones (flash, clear ghosting)
 
-# Heater is forced off outside this range or on any sensor fault
+# Heater is forced off outside this range or on any sensor fault, in every mode
 MIN_VALID_C = -20.0
-MAX_SAFE_C = 130.0
+MAX_SAFE_C = 140.0
 
 # ---------------------------------------------------------------------------
 # MAX31865 + PT100 (2-wire) on SPI0

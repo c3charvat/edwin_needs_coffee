@@ -47,21 +47,22 @@ DC_PIN = 8
 CS_PIN = 9
 BUSY_PIN = 13
 
-EPD_lut_vcom0 = b"\x00\x08\x08\x00\x00\x02\x00\x0F\x0F\x00\x00\x01\x00\x08\x08\x00\
+EPD_lut_vcom0 = b"\x00\x08\x08\x00\x00\x02\x00\x0f\x0f\x00\x00\x01\x00\x08\x08\x00\
 \x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\
 \x00\x00\x00\x00\x00\x00"
 
-EPD_lut_ww = b"\x50\x08\x08\x00\x00\x02\x90\x0F\x0F\x00\x00\x01\xA0\x08\x08\x00\x00\x02\
+EPD_lut_ww = b"\x50\x08\x08\x00\x00\x02\x90\x0f\x0f\x00\x00\x01\xa0\x08\x08\x00\x00\x02\
 \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
 
-EPD_lut_bw = b"\x50\x08\x08\x00\x00\x02\x90\x0F\x0F\x00\x00\x01\xA0\x08\x08\x00\x00\x02\
+EPD_lut_bw = b"\x50\x08\x08\x00\x00\x02\x90\x0f\x0f\x00\x00\x01\xa0\x08\x08\x00\x00\x02\
 \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
 
-EPD_lut_wb = b"\xA0\x08\x08\x00\x00\x02\x90\x0F\x0F\x00\x00\x01\x50\x08\x08\x00\x00\x02\
+EPD_lut_wb = b"\xa0\x08\x08\x00\x00\x02\x90\x0f\x0f\x00\x00\x01\x50\x08\x08\x00\x00\x02\
 \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
 
-EPD_lut_bb = b"\x20\x08\x08\x00\x00\x02\x90\x0F\x0F\x00\x00\x01\x10\x08\x08\x00\x00\x02\
+EPD_lut_bb = b"\x20\x08\x08\x00\x00\x02\x90\x0f\x0f\x00\x00\x01\x10\x08\x08\x00\x00\x02\
 \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+
 
 class EPD(framebuf.FrameBuffer):
     # A monochrome approach should be used for coding this. The rgb method ensures
@@ -95,7 +96,7 @@ class EPD(framebuf.FrameBuffer):
     def reset(self):
         for v in (1, 0, 1):
             self.reset_pin(v)
-            time.sleep_ms(20) 
+            time.sleep_ms(20)
 
     def send_command(self, command):
         self.dc_pin(0)
@@ -111,7 +112,7 @@ class EPD(framebuf.FrameBuffer):
 
     def display_on(self):
         self.send_command(b"\x12")
-        time.sleep_ms(100) 
+        time.sleep_ms(100)
         self.wait_until_ready()
 
     def init(self):
@@ -135,7 +136,7 @@ class EPD(framebuf.FrameBuffer):
         self.send_bytes(b"\x0d")
 
         self.send_command(b"\x30")  #  PLL setting
-        self.send_bytes(b"\x3C")  #  3A 100HZ   29 150Hz 39 200HZ	31 171HZ
+        self.send_bytes(b"\x3c")  #  3A 100HZ   29 150Hz 39 200HZ	31 171HZ
 
         self.send_command(b"\x61")  #  resolution setting
         self.send_bytes(b"\x01")
@@ -150,23 +151,23 @@ class EPD(framebuf.FrameBuffer):
         self.send_bytes(b"\x97")  # 97white border 77black border		VBDF 17|D7 VBDW 97 VBDB 57		VBDF F7 VBDW 77 VBDB 37  VBDR B7
         self.send_command(b"\x20")
         self.send_bytes(EPD_lut_vcom0)
-            
+
         self.send_command(b"\x21")
         self.send_bytes(EPD_lut_ww)
-        
+
         self.send_command(b"\x22")
         self.send_bytes(EPD_lut_bw)
-            
+
         self.send_command(b"\x23")
         self.send_bytes(EPD_lut_wb)
-            
+
         self.send_command(b"\x24")
         self.send_bytes(EPD_lut_bb)
         # Clear display
         self.send_command(b"\x10")
         for j in range(_EPD_HEIGHT):
             self.send_bytes(b"\xff" * _BWIDTH)
-                
+
         self.send_command(b"\x13")
         for j in range(_EPD_HEIGHT):
             self.send_bytes(b"\xff" * _BWIDTH)
@@ -174,11 +175,11 @@ class EPD(framebuf.FrameBuffer):
         self.send_command(b"\x12")
         time.sleep_ms(10)
         self.display_on()
-        
+
     def wait_until_ready(self):
-        while(not self.ready()):
+        while not self.ready():
             self.send_command(b"\x71")
-            time.sleep_ms(100) 
+            time.sleep_ms(100)
 
     async def wait(self):
         await asyncio.sleep_ms(0)  # Ensure tasks run that might make it unready
@@ -193,7 +194,7 @@ class EPD(framebuf.FrameBuffer):
     # For polling in asynchronous code. Just checks pin state.
     # 0 == busy. Comment in official code is wrong. Code is correct.
     def ready(self):
-        return not(self._as_busy or (self.busy_pin() == 0))  # 0 == busy
+        return not (self._as_busy or (self.busy_pin() == 0))  # 0 == busy
 
     def _line(self, n, buf=bytearray(_BWIDTH)):
         img = self.mvb
@@ -217,7 +218,7 @@ class EPD(framebuf.FrameBuffer):
     def show(self):
         if self._asyn:
             if self._as_busy:
-                raise RuntimeError('Cannot refresh: display is busy.')
+                raise RuntimeError("Cannot refresh: display is busy.")
             self._as_busy = True  # Immediate busy flag. Pin goes low much later.
             asyncio.create_task(self._as_show())
             return
@@ -228,7 +229,7 @@ class EPD(framebuf.FrameBuffer):
         self.wait_until_ready()
 
     def sleep(self):
-#         self.send_command(b"\x02")  # power off
-#         self.wait_until_ready()
+        #         self.send_command(b"\x02")  # power off
+        #         self.wait_until_ready()
         self.send_command(b"\x07")  # deep sleep
-        self.send_bytes(b"\xA5")
+        self.send_bytes(b"\xa5")

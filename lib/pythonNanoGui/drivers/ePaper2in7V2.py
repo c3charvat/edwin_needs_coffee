@@ -18,6 +18,7 @@ import framebuf
 import uasyncio as asyncio
 from time import sleep_ms, ticks_ms, ticks_us, ticks_diff
 
+
 class EPD(framebuf.FrameBuffer):
     # A monochrome approach should be used for coding this. The rgb method ensures
     # nothing breaks if users specify colors.
@@ -38,7 +39,7 @@ class EPD(framebuf.FrameBuffer):
         self._updated = asyncio.Event()
         # Dimensions in pixels. Waveshare code is portrait mode.
         # Public bound variables required by nanogui.
-        self.width = 264 if landscape else 176  
+        self.width = 264 if landscape else 176
         self.height = 176 if landscape else 264
         self.demo_mode = False  # Special mode enables demos to run
         self._buffer = bytearray(self.height * self.width // 8)
@@ -76,15 +77,15 @@ class EPD(framebuf.FrameBuffer):
         sleep_ms(200)
         # Initialisation
         cmd = self._command
-        cmd(b'\x12') #SWRESET
+        cmd(b"\x12")  # SWRESET
         self.wait_until_ready()
 
-        cmd(b'\x45', b'\x00\x00\x07\x01') #set Ram-Y address start/end position 
-        cmd(b'\x4F', b'\x00\x00') # set RAM y address count to 0
-        cmd(b'\x11', b'\x03') # data entry mode
+        cmd(b"\x45", b"\x00\x00\x07\x01")  # set Ram-Y address start/end position
+        cmd(b"\x4f", b"\x00\x00")  # set RAM y address count to 0
+        cmd(b"\x11", b"\x03")  # data entry mode
         self.wait_until_ready()
 
-        print('Init Done.')
+        print("Init Done.")
 
     def init_partial(self):
         # Hardware reset
@@ -96,22 +97,22 @@ class EPD(framebuf.FrameBuffer):
         sleep_ms(200)
         # Initialisation
         cmd = self._command
-        cmd(b'\x3c', b'\x80')
+        cmd(b"\x3c", b"\x80")
 
-        cmd(b'\x45', b'\x00\x00\x07\x01') #set Ram-Y address start/end position 
-        cmd(b'\x4F', b'\x00\x00') # set RAM y address count to 0
-        cmd(b'\x11', b'\x03') # data entry mode
+        cmd(b"\x45", b"\x00\x00\x07\x01")  # set Ram-Y address start/end position
+        cmd(b"\x4f", b"\x00\x00")  # set RAM y address count to 0
+        cmd(b"\x11", b"\x03")  # data entry mode
         self.wait_until_ready()
 
-        print('Init Partial Done.')
+        print("Init Partial Done.")
 
     def wait_until_ready(self):
         sleep_ms(50)
         t = ticks_ms()
-        while not self.ready():  
+        while not self.ready():
             sleep_ms(100)
         dt = ticks_diff(ticks_ms(), t)
-        print('wait_until_ready {}ms {:5.1f}mins'.format(dt, dt/60_000))
+        print("wait_until_ready {}ms {:5.1f}mins".format(dt, dt / 60_000))
 
     async def wait(self):
         await asyncio.sleep_ms(0)  # Ensure tasks run that might make it unready
@@ -125,14 +126,14 @@ class EPD(framebuf.FrameBuffer):
     # For polling in asynchronous code. Just checks pin state.
     # 1 == busy. Comment in official code is wrong. Code is correct.
     def ready(self):
-        return not(self._as_busy or (self._busy() == 1))  # 1 == busy
+        return not (self._as_busy or (self._busy() == 1))  # 1 == busy
 
     async def _as_show(self, buf1=bytearray(1)):
         mvb = self._mvb
         send = self._spi.write
         cmd = self._command
-        
-        cmd(b'\x24')  # DATA_START_TRANSMISSION_2 not in datasheet
+
+        cmd(b"\x24")  # DATA_START_TRANSMISSION_2 not in datasheet
 
         self._dc(1)
         # Necessary to deassert CS after each byte otherwise display does not
@@ -156,7 +157,7 @@ class EPD(framebuf.FrameBuffer):
                 if not vbc:
                     hpc += 1
                     idx = iidx + hpc
-                if not(i & 0x1f) and (ticks_diff(ticks_ms(), t) > 20):
+                if not (i & 0x1F) and (ticks_diff(ticks_ms(), t) > 20):
                     await asyncio.sleep_ms(0)
                     t = ticks_ms()
         else:
@@ -165,20 +166,20 @@ class EPD(framebuf.FrameBuffer):
                 buf1[0] = ~b  # INVERSION HACK ~data
                 send(buf1)
                 self._cs(1)
-                if not(i & 0x1f) and (ticks_diff(ticks_ms(), t) > 20):
+                if not (i & 0x1F) and (ticks_diff(ticks_ms(), t) > 20):
                     await asyncio.sleep_ms(0)
                     t = ticks_ms()
 
         self._updated.set()  # framebuf has now been copied to the device
         self._updated.clear()
         if self._full:
-            print('sync full refresh')
-            cmd(b'\x22', b'\xF7')  # DISPLAY_REFRESH
-            cmd(b'\x20')
+            print("sync full refresh")
+            cmd(b"\x22", b"\xf7")  # DISPLAY_REFRESH
+            cmd(b"\x20")
         else:
-            print('sync partial refresh')
-            cmd(b'\x22', b'\xFF')  # DISPLAY_REFRESH
-            cmd(b'\x20')
+            print("sync partial refresh")
+            cmd(b"\x22", b"\xff")  # DISPLAY_REFRESH
+            cmd(b"\x20")
         await asyncio.sleep(1)
         while self._busy() == 1:
             await asyncio.sleep_ms(200)  # Don't release lock until update is complete
@@ -188,7 +189,7 @@ class EPD(framebuf.FrameBuffer):
     def show(self, buf1=bytearray(1)):
         if self._asyn:
             if self._as_busy:
-                raise RuntimeError('Cannot refresh: display is busy.')
+                raise RuntimeError("Cannot refresh: display is busy.")
             self._as_busy = True
             asyncio.create_task(self._as_show())
             return
@@ -197,7 +198,7 @@ class EPD(framebuf.FrameBuffer):
         send = self._spi.write
         cmd = self._command
 
-        cmd(b'\x24')  # DATA_START_TRANSMISSION_2 not in datasheet
+        cmd(b"\x24")  # DATA_START_TRANSMISSION_2 not in datasheet
 
         self._dc(1)
         # Necessary to deassert CS after each byte otherwise display does not
@@ -228,27 +229,26 @@ class EPD(framebuf.FrameBuffer):
                 self._cs(1)
 
         if self._full:
-            print('sync full refresh')
-            cmd(b'\x22', b'\xF7')  # DISPLAY_REFRESH
-            cmd(b'\x20')
+            print("sync full refresh")
+            cmd(b"\x22", b"\xf7")  # DISPLAY_REFRESH
+            cmd(b"\x20")
         else:
-            print('sync partial refresh')
-            cmd(b'\x22', b'\xFF')  # DISPLAY_REFRESH
-            cmd(b'\x20')
+            print("sync partial refresh")
+            cmd(b"\x22", b"\xff")  # DISPLAY_REFRESH
+            cmd(b"\x20")
         te = ticks_us()
-        print('show time', ticks_diff(te, t)//1000, 'ms')
+        print("show time", ticks_diff(te, t) // 1000, "ms")
         if not self.demo_mode:
             # Immediate return to avoid blocking the whole application.
             # User should wait for ready before calling refresh()
             return
         self.wait_until_ready()
         sleep_ms(2000)  # Give time for user to see result
-        
 
     # to wake call init()
     def sleep(self):
         self._as_busy = False
         self.wait_until_ready()
         cmd = self._command
-        cmd(b'\x10', b'\01')  # DEEP_SLEEP (Waveshare and mcauser)
+        cmd(b"\x10", b"\01")  # DEEP_SLEEP (Waveshare and mcauser)
         self._rst(0)  # According to schematic this turns off the power

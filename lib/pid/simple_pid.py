@@ -118,22 +118,14 @@ class PID(object):
         elif dt <= 0:
             raise ValueError("dt has negative value {}, must be positive".format(dt))
 
-        if (
-            self.sample_time is not None
-            and dt < self.sample_time
-            and self._last_output is not None
-        ):
+        if self.sample_time is not None and dt < self.sample_time and self._last_output is not None:
             # Only update every sample_time seconds
             return self._last_output
 
         # Compute error terms
         error = self.setpoint - input_
-        d_input = input_ - (
-            self._last_input if (self._last_input is not None) else input_
-        )
-        d_error = error - (
-            self._last_error if (self._last_error is not None) else error
-        )
+        d_input = input_ - (self._last_input if (self._last_input is not None) else input_)
+        d_error = error - (self._last_error if (self._last_error is not None) else error)
 
         # Check if must map the error
         if self.error_map is not None:
@@ -149,9 +141,7 @@ class PID(object):
 
         # Compute integral and derivative terms
         self._integral += self.Ki * error * dt
-        self._integral = _clamp(
-            self._integral, self.output_limits
-        )  # Avoid integral windup
+        self._integral = _clamp(self._integral, self.output_limits)  # Avoid integral windup
 
         if self.differential_on_measurement:
             self._derivative = -self.Kd * d_input / dt

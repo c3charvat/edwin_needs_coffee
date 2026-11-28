@@ -6,6 +6,7 @@
 from gui.core.nanogui import DObject
 from gui.core.writer import Writer
 
+
 # text: str display string int save width
 class Label(DObject):
     def __init__(self, writer, row, col, text, invert=False, fgcolor=None, bgcolor=None, bdcolor=False):

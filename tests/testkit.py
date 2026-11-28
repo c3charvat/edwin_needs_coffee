@@ -37,9 +37,7 @@ def check_close(actual: float, expected: float, tolerance: float, what: str = "v
     @exception AssertionError If the difference exceeds @p tolerance.
     """
     if abs(actual - expected) > tolerance:
-        raise AssertionError(
-            "{} = {} (expected {} +/- {})".format(what, actual, expected, tolerance)
-        )
+        raise AssertionError("{} = {} (expected {} +/- {})".format(what, actual, expected, tolerance))
 
 
 def run(modules: list) -> int:

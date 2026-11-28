@@ -19,6 +19,7 @@ from config import (
     MAX_MOSI_PIN,
     MAX_SAFE_C,
     MAX_SCK_PIN,
+    MODE_SWITCH_PIN,
     R0_OHMS,
     RELAY_ACTIVE_HIGH,
     RELAY_PIN,
@@ -133,6 +134,28 @@ def test_buttons_interactive() -> None:
             task.cancel()
 
     asyncio.run(_press_each())
+
+
+def test_mode_switch_interactive() -> None:
+    """!
+    @brief The coffee/steam mode switch reads open and closed when flipped on request.
+    """
+    pin = machine.Pin(MODE_SWITCH_PIN, machine.Pin.IN, machine.Pin.PULL_UP)
+    position = "closed" if pin.value() == 0 else "open"
+    print("      mode switch (GP{}) is {}".format(MODE_SWITCH_PIN, position))
+    if not options["interactive"]:
+        raise SkipTest("run with -Interactive to check both positions")
+    for _ in range(2):
+        start_value = pin.value()
+        print("      >>> Flip the mode switch ({} s)".format(_BUTTON_TIMEOUT_S))
+        start = time.ticks_ms()
+        while pin.value() == start_value:
+            check(
+                time.ticks_diff(time.ticks_ms(), start) < _BUTTON_TIMEOUT_S * 1000,
+                "mode switch (GP{}) never changed - check its wiring".format(MODE_SWITCH_PIN),
+            )
+            time.sleep_ms(10)
+        time.sleep_ms(300)  # Let it settle before the next flip
 
 
 def test_relay_switches() -> None:

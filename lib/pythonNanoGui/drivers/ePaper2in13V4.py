@@ -18,6 +18,7 @@ import framebuf
 import uasyncio as asyncio
 from time import sleep_ms, ticks_ms, ticks_us, ticks_diff
 
+
 class EPD(framebuf.FrameBuffer):
     # A monochrome approach should be used for coding this. The rgb method ensures
     # nothing breaks if users specify colors.
@@ -37,7 +38,7 @@ class EPD(framebuf.FrameBuffer):
         self._full = full
         self._updated = asyncio.Event()
         # Public bound variables required by nanogui.
-        self.width = 250 if landscape else 128  
+        self.width = 250 if landscape else 128
         self.height = 128 if landscape else 250
         self.demo_mode = False  # Special mode enables demos to run
         self._buffer = bytearray(self.height * self.width // 8)
@@ -76,44 +77,44 @@ class EPD(framebuf.FrameBuffer):
         # Initialisation
 
         self.wait_until_ready()
-        self._command(b'\x12')  # SWRESET
-        self.wait_until_ready()
-        
-        self._command(b'\x01')  # Driver output control
-        self._data(b'\xF9')
-        self._data(b'\x00')
-        self._data(b'\x00')
-
-        self._command(b'\x11')  # data entry mode
-        self._data(b'\x03')
-
-        self._command(b'\x44')
-        self._data(b'\x00')
-        self._data(b'\x0F')
-        self._command(b'\x45')
-        self._data(b'\x00')
-        self._data(b'\x00')
-        self._data(b'\xF9')
-        self._data(b'\x00')
-        self._command(b'\x4E')
-        self._data(b'\x00')
-        self._command(b'\x4F')
-        self._data(b'\x00')
-        self._data(b'\x00')
-
-        self._command(b'\x3C') # BorderWaveform
-        self._data(b'\x05')
-
-        self._command(b'\x21') # Display update control
-        self._data(b'\x00')
-        self._data(b'\x80')
-
-        self._command(b'\x18') # Read built-in temperature sensor
-        self._data(b'\x80')
+        self._command(b"\x12")  # SWRESET
         self.wait_until_ready()
 
-        print('Init Done.')
-        
+        self._command(b"\x01")  # Driver output control
+        self._data(b"\xf9")
+        self._data(b"\x00")
+        self._data(b"\x00")
+
+        self._command(b"\x11")  # data entry mode
+        self._data(b"\x03")
+
+        self._command(b"\x44")
+        self._data(b"\x00")
+        self._data(b"\x0f")
+        self._command(b"\x45")
+        self._data(b"\x00")
+        self._data(b"\x00")
+        self._data(b"\xf9")
+        self._data(b"\x00")
+        self._command(b"\x4e")
+        self._data(b"\x00")
+        self._command(b"\x4f")
+        self._data(b"\x00")
+        self._data(b"\x00")
+
+        self._command(b"\x3c")  # BorderWaveform
+        self._data(b"\x05")
+
+        self._command(b"\x21")  # Display update control
+        self._data(b"\x00")
+        self._data(b"\x80")
+
+        self._command(b"\x18")  # Read built-in temperature sensor
+        self._data(b"\x80")
+        self.wait_until_ready()
+
+        print("Init Done.")
+
     def displayPartial(self, image):
         # Hardware reset
         self._rst(1)
@@ -123,28 +124,28 @@ class EPD(framebuf.FrameBuffer):
         self._rst(1)
         sleep_ms(200)
         # Initialisation
-        cmd = self._command        
-        cmd(b'\x3C', b'\x80') # BorderWavefrom
+        cmd = self._command
+        cmd(b"\x3c", b"\x80")  # BorderWavefrom
 
-        scmd(b'\01', b'\xF9\x00\x00') # Driver output control      
+        scmd(b"\01", b"\xf9\x00\x00")  # Driver output control
 
-        cmd(b'\x01', b'\x03') # data entry mode       
-        
-        cmd(b'\x44', b'\x00\x0F')
-        cmd(b'\x45', b'\x00\x00\x0F\x00') 
-        cmd(b'\x4E', b'\x00')
-        cmd(b'\x4F', b'\x00\x00')
+        cmd(b"\x01", b"\x03")  # data entry mode
+
+        cmd(b"\x44", b"\x00\x0f")
+        cmd(b"\x45", b"\x00\x00\x0f\x00")
+        cmd(b"\x4e", b"\x00")
+        cmd(b"\x4f", b"\x00\x00")
         self.wait_until_ready()
-        
-        print('Init Partial Done.')
+
+        print("Init Partial Done.")
 
     def wait_until_ready(self):
         sleep_ms(50)
         t = ticks_ms()
-        while not self.ready():  
+        while not self.ready():
             sleep_ms(100)
         dt = ticks_diff(ticks_ms(), t)
-        print('wait_until_ready {}ms {:5.1f}mins'.format(dt, dt/60_000))
+        print("wait_until_ready {}ms {:5.1f}mins".format(dt, dt / 60_000))
 
     async def wait(self):
         await asyncio.sleep_ms(0)  # Ensure tasks run that might make it unready
@@ -158,14 +159,14 @@ class EPD(framebuf.FrameBuffer):
     # For polling in asynchronous code. Just checks pin state.
     # 1 == busy.
     def ready(self):
-        return not(self._as_busy or (self._busy() == 1))  # 1 == busy
+        return not (self._as_busy or (self._busy() == 1))  # 1 == busy
 
     async def _as_show(self, buf1=bytearray(1)):
         mvb = self._mvb
         send = self._spi.write
         cmd = self._command
 
-        cmd(b'\x24')
+        cmd(b"\x24")
 
         self._dc(1)
         # Necessary to deassert CS after each byte otherwise display does not
@@ -189,7 +190,7 @@ class EPD(framebuf.FrameBuffer):
                 if not vbc:
                     hpc += 1
                     idx = iidx + hpc
-                if not(i & 0x1f) and (ticks_diff(ticks_ms(), t) > 20):
+                if not (i & 0x1F) and (ticks_diff(ticks_ms(), t) > 20):
                     await asyncio.sleep_ms(0)
                     t = ticks_ms()
         else:
@@ -198,7 +199,7 @@ class EPD(framebuf.FrameBuffer):
                 buf1[0] = ~b  # INVERSION HACK ~data
                 send(buf1)
                 self._cs(1)
-                if not(i & 0x1f) and (ticks_diff(ticks_ms(), t) > 20):
+                if not (i & 0x1F) and (ticks_diff(ticks_ms(), t) > 20):
                     await asyncio.sleep_ms(0)
                     t = ticks_ms()
 
@@ -206,13 +207,13 @@ class EPD(framebuf.FrameBuffer):
         self._updated.clear()
 
         if self._full:
-            print('sync full refresh')
-            cmd(b'\x22', b'\xF7')  # DISPLAY_REFRESH
-            cmd(b'\x20')
+            print("sync full refresh")
+            cmd(b"\x22", b"\xf7")  # DISPLAY_REFRESH
+            cmd(b"\x20")
         else:
-            print('sync partial refresh')
-            cmd(b'\x22', b'\xFF')  # DISPLAY_REFRESH
-            cmd(b'\x20')
+            print("sync partial refresh")
+            cmd(b"\x22", b"\xff")  # DISPLAY_REFRESH
+            cmd(b"\x20")
 
         await asyncio.sleep(1)
         while self._busy() == 1:
@@ -223,7 +224,7 @@ class EPD(framebuf.FrameBuffer):
     def show(self, buf1=bytearray(1)):
         if self._asyn:
             if self._as_busy:
-                raise RuntimeError('Cannot refresh: display is busy.')
+                raise RuntimeError("Cannot refresh: display is busy.")
             self._as_busy = True
             asyncio.create_task(self._as_show())
             return
@@ -232,7 +233,7 @@ class EPD(framebuf.FrameBuffer):
         send = self._spi.write
         cmd = self._command
 
-        cmd(b'\x24')
+        cmd(b"\x24")
 
         self._dc(1)
         # Necessary to deassert CS after each byte otherwise display does not
@@ -263,28 +264,27 @@ class EPD(framebuf.FrameBuffer):
                 self._cs(1)
 
         if self._full:
-            print('sync full refresh')
-            cmd(b'\x22', b'\xF7')  # DISPLAY_REFRESH
-            cmd(b'\x20')
+            print("sync full refresh")
+            cmd(b"\x22", b"\xf7")  # DISPLAY_REFRESH
+            cmd(b"\x20")
         else:
-            print('sync partial refresh')
-            cmd(b'\x22', b'\xFF')  # DISPLAY_REFRESH
-            cmd(b'\x20')
+            print("sync partial refresh")
+            cmd(b"\x22", b"\xff")  # DISPLAY_REFRESH
+            cmd(b"\x20")
 
         te = ticks_us()
-        print('show time', ticks_diff(te, t)//1000, 'ms')
+        print("show time", ticks_diff(te, t) // 1000, "ms")
         if not self.demo_mode:
             # Immediate return to avoid blocking the whole application.
             # User should wait for ready before calling refresh()
             return
         self.wait_until_ready()
         sleep_ms(2000)  # Give time for user to see result
-        
 
     # to wake call init()
     def sleep(self):
         self._as_busy = False
         self.wait_until_ready()
-        self._command(b'\x10')
-        self._data(b'\x01')
+        self._command(b"\x10")
+        self._data(b"\x01")
         self._rst(0)  # According to schematic this turns off the power

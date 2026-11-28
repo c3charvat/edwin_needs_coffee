@@ -47,14 +47,16 @@ DC_PIN = 8
 CS_PIN = 9
 BUSY_PIN = 13
 
-EPD_LUT_ALL=b"\x01\x0A\x1B\x0F\x03\x01\x01\x05\x0A\x01\x0A\x01\x01\x01\x05\x08\x03\x02\x04\x01\x01\x01\x04\x04\x02\x00\x01\x01\x01\x00\x00\x00\x00\x01\x01\
-\x01\x00\x00\x00\x00\x01\x01\x01\x0A\x1B\x0F\x03\x01\x01\x05\x4A\x01\x8A\x01\x01\x01\x05\x48\x03\x82\x84\x01\x01\x01\x84\x84\x82\x00\x01\x01\
-\x01\x00\x00\x00\x00\x01\x01\x01\x00\x00\x00\x00\x01\x01\x01\x0A\x1B\x8F\x03\x01\x01\x05\x4A\x01\x8A\x01\x01\x01\x05\x48\x83\x82\x04\x01\x01\
-\x01\x04\x04\x02\x00\x01\x01\x01\x00\x00\x00\x00\x01\x01\x01\x00\x00\x00\x00\x01\x01\x01\x8A\x1B\x8F\x03\x01\x01\
-\x05\x4A\x01\x8A\x01\x01\x01\x05\x48\x83\x02\x04\x01\x01\x01\x04\x04\x02\x00\x01\x01\x01\x00\x00\x00\x00\x01\x01\
-\x01\x00\x00\x00\x00\x01\x01\x01\x8A\x9B\x8F\x03\x01\x01\x05\x4A\x01\x8A\x01\x01\x01\x05\x48\x03\x42\x04\x01\x01\
+EPD_LUT_ALL = b"\x01\x0a\x1b\x0f\x03\x01\x01\x05\x0a\x01\x0a\x01\x01\x01\x05\x08\x03\x02\x04\x01\x01\x01\x04\x04\x02\x00\x01\x01\x01\x00\x00\x00\x00\x01\x01\
+\x01\x00\x00\x00\x00\x01\x01\x01\x0a\x1b\x0f\x03\x01\x01\x05\x4a\x01\x8a\x01\x01\x01\x05\x48\x03\x82\x84\x01\x01\x01\x84\x84\x82\x00\x01\x01\
+\x01\x00\x00\x00\x00\x01\x01\x01\x00\x00\x00\x00\x01\x01\x01\x0a\x1b\x8f\x03\x01\x01\x05\x4a\x01\x8a\x01\x01\x01\x05\x48\x83\x82\x04\x01\x01\
+\x01\x04\x04\x02\x00\x01\x01\x01\x00\x00\x00\x00\x01\x01\x01\x00\x00\x00\x00\x01\x01\x01\x8a\x1b\x8f\x03\x01\x01\
+\x05\x4a\x01\x8a\x01\x01\x01\x05\x48\x83\x02\x04\x01\x01\x01\x04\x04\x02\x00\x01\x01\x01\x00\x00\x00\x00\x01\x01\
+\x01\x00\x00\x00\x00\x01\x01\x01\x8a\x9b\x8f\x03\x01\x01\x05\x4a\x01\x8a\x01\x01\x01\x05\x48\x03\x42\x04\x01\x01\
 \x01\x04\x04\x42\x00\x01\x01\x01\x00\x00\x00\x00\x01\x01\x01\x00\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\
-\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x07\x17\x41\xA8\x32\x30"
+\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x07\x17\x41\xa8\x32\x30"
+
+
 class EPD(framebuf.FrameBuffer):
     # A monochrome approach should be used for coding this. The rgb method ensures
     # nothing breaks if users specify colors.
@@ -87,7 +89,7 @@ class EPD(framebuf.FrameBuffer):
     def reset(self):
         for v in (1, 0, 1):
             self.reset_pin(v)
-            time.sleep_ms(20) 
+            time.sleep_ms(20)
 
     def send_command(self, command):
         self.dc_pin(0)
@@ -103,60 +105,60 @@ class EPD(framebuf.FrameBuffer):
 
     def display_on(self):
         self.send_command(b"\x22")
-        self.send_bytes(b"\xF7")
+        self.send_bytes(b"\xf7")
         self.send_command(b"\x20")
-        time.sleep_ms(100) 
+        time.sleep_ms(100)
         self.wait_until_ready()
 
     def init(self):
         self.reset()
         self.wait_until_ready()
 
-        self.send_command(b"\x12") #SWRESET
+        self.send_command(b"\x12")  # SWRESET
         self.wait_until_ready()
 
         self.send_command(b"\x21")  # Display update control
         self.send_bytes(b"\x40")
         self.send_bytes(b"\x00")
 
-        self.send_command(b"\x3C")  # BorderWavefrom
+        self.send_command(b"\x3c")  # BorderWavefrom
         self.send_bytes(b"\x05")
 
         self.send_command(b"\x11")  # data  entry  mode
         self.send_bytes(b"\x03")  # X-mode
 
-        self.send_command(b"\x44") 
+        self.send_command(b"\x44")
         self.send_bytes(b"\x00")
-        self.send_bytes(b"\x31")  
-        
-        self.send_command(b"\x45") 
+        self.send_bytes(b"\x31")
+
+        self.send_command(b"\x45")
         self.send_bytes(b"\x00")
-        self.send_bytes(b"\x00")  
-        self.send_bytes(b"\x2B")
+        self.send_bytes(b"\x00")
+        self.send_bytes(b"\x2b")
         self.send_bytes(b"\x01")
 
-        self.send_command(b"\x4E") 
+        self.send_command(b"\x4e")
         self.send_bytes(b"\x00")
 
-        self.send_command(b"\x4F") 
+        self.send_command(b"\x4f")
         self.send_bytes(b"\x00")
-        self.send_bytes(b"\x00")  
+        self.send_bytes(b"\x00")
         self.wait_until_ready()
 
         # Clear display
         self.send_command(b"\x24")
         for j in range(_EPD_HEIGHT):
             self.send_bytes(b"\xff" * _BWIDTH)
-   
+
         self.send_command(b"\x26")
         for j in range(_EPD_HEIGHT):
             self.send_bytes(b"\xff" * _BWIDTH)
 
         self.display_on()
-        
+
     def wait_until_ready(self):
-        while(self.ready()):
-            time.sleep_ms(100) 
+        while self.ready():
+            time.sleep_ms(100)
 
     async def wait(self):
         await asyncio.sleep_ms(0)  # Ensure tasks run that might make it unready
@@ -170,7 +172,7 @@ class EPD(framebuf.FrameBuffer):
     # For polling in asynchronous code. Just checks pin state.
     # 0 == busy. Comment in official code is wrong. Code is correct.
     def ready(self):
-        return not(self._as_busy or (self.busy_pin() == 0))  # 0 == busy
+        return not (self._as_busy or (self.busy_pin() == 0))  # 0 == busy
 
     def _line(self, n, buf=bytearray(_BWIDTH)):
         img = self.mvb
@@ -192,7 +194,7 @@ class EPD(framebuf.FrameBuffer):
     def show(self):
         if self._asyn:
             if self._as_busy:
-                raise RuntimeError('Cannot refresh: display is busy.')
+                raise RuntimeError("Cannot refresh: display is busy.")
             self._as_busy = True  # Immediate busy flag. Pin goes low much later.
             asyncio.create_task(self._as_show())
             return

@@ -128,9 +128,7 @@ class SPI:
 machine.Pin, machine.SPI, machine.SoftSPI = Pin, SPI, SPI
 
 uasyncio = types.ModuleType("uasyncio")
-uasyncio.__dict__.update(
-    {k: getattr(_asyncio, k) for k in dir(_asyncio) if not k.startswith("_")}
-)
+uasyncio.__dict__.update({k: getattr(_asyncio, k) for k in dir(_asyncio) if not k.startswith("_")})
 uasyncio.run = lambda coro: coro.close()  # Don't start main.py's tasks
 uasyncio.new_event_loop = lambda: None
 uasyncio.sleep_ms = lambda ms: _asyncio.sleep(ms / 1000)
@@ -139,9 +137,7 @@ uctypes = types.ModuleType("uctypes")  # Imported by nanogui's writer.py
 uctypes.bytearray_at = lambda addr, n: bytearray(n)
 uctypes.addressof = lambda obj: 0
 
-sys.modules.update(
-    {"framebuf": framebuf, "machine": machine, "uasyncio": uasyncio, "uctypes": uctypes}
-)
+sys.modules.update({"framebuf": framebuf, "machine": machine, "uasyncio": uasyncio, "uctypes": uctypes})
 
 
 class FakeTuner:
@@ -158,12 +154,8 @@ def main() -> None:
     """!
     @brief Render every screen state to PNGs in the output folder.
     """
-    parser = argparse.ArgumentParser(
-        description="Render main.py's e-paper screens to PNG files without a Pico."
-    )
-    parser.add_argument(
-        "--out", default=os.path.join(ROOT, "preview_out"), help="output folder"
-    )
+    parser = argparse.ArgumentParser(description="Render main.py's e-paper screens to PNG files without a Pico.")
+    parser.add_argument("--out", default=os.path.join(ROOT, "preview_out"), help="output folder")
     parser.add_argument("--scale", type=int, default=3, help="pixel scale factor")
     args = parser.parse_args()
     out = os.path.abspath(args.out)
@@ -177,6 +169,7 @@ def main() -> None:
     sys.path[:0] = [ROOT, os.path.join(ROOT, "lib", "pythonNanoGui")]
     import main as app  # noqa: E402  Runs main.py's setup; asyncio.run is stubbed out
     from lib.autotune import DONE, FAILED
+    from config import MODE_COFFEE, MODE_STEAM
 
     ssd, state = app.ssd, app.state
     sent = []
@@ -194,9 +187,7 @@ def main() -> None:
         commands = [c for c, _ in sent]
         activate = commands.index(0x20)
         update = [d for c, d in sent[:activate] if c == 0x22]
-        assert [c for c in commands[activate:] if c in (0x24, 0x26)] == [0x26, 0x24], (
-            "RAMs not rewritten after the refresh"
-        )
+        assert [c for c in commands[activate:] if c in (0x24, 0x26)] == [0x26, 0x24], "RAMs not rewritten after the refresh"
         images = {d for c, d in sent if c in (0x24, 0x26)}
         assert len(images) == 1, "RAM writes differ"
         if update == [b"\xf7"]:
@@ -233,6 +224,7 @@ def main() -> None:
 
     async def render_all():
         shots = []
+        app.set_mode(MODE_COFFEE)
         state.screen = app.SCREEN_MAIN
         state.temp, state.duty, state.message = 93.4, 45, "Heating"
         shots.append(await render("1_main"))
@@ -256,14 +248,21 @@ def main() -> None:
         shots.append(await render("3_autotune_done"))
         state.tuner = FakeTuner(FAILED, False, "Stopped: temp out of range")
         shots.append(await render("3_autotune_failed"))
+
+        state.tuner, state.notice = None, ""
+        app.set_mode(MODE_STEAM)
+        state.screen = app.SCREEN_MAIN
+        state.temp, state.duty, state.message = 124.5, 60, "Heating"
+        shots.append(await render("4_steam_main"))
+        state.screen = app.SCREEN_SETPOINT
+        state.pending_setpoint = 130.0
+        shots.append(await render("4_steam_setpoint"))
         return shots
 
     shots = _asyncio.run(render_all())
 
     gap = 10
-    sheet = Image.new(
-        "L", (sum(s.width for s in shots) + gap * (len(shots) - 1), shots[0].height), 128
-    )
+    sheet = Image.new("L", (sum(s.width for s in shots) + gap * (len(shots) - 1), shots[0].height), 128)
     x = 0
     for shot in shots:
         sheet.paste(shot, (x, 0))

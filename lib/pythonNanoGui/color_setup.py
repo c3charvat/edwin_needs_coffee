@@ -47,10 +47,10 @@ from drivers.ePaper2in13bV4 import EPDred as SSDred
 # from drivers.ePaper7in5b import EPD as SSD
 # from drivers.ePaper7in5b import EPDred as SSDred
 
-RST_PIN         = 12
-DC_PIN          = 8
-CS_PIN          = 9
-BUSY_PIN        = 13
+RST_PIN = 12
+DC_PIN = 8
+CS_PIN = 9
+BUSY_PIN = 13
 
 prst = machine.Pin(RST_PIN, machine.Pin.OUT)
 pbusy = machine.Pin(BUSY_PIN, machine.Pin.IN, machine.Pin.PULL_DOWN)

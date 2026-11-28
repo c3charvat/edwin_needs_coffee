@@ -6,9 +6,9 @@
 from gui.core.nanogui import DObject, fillcircle, circle
 from gui.widgets.label import Label
 
+
 class LED(DObject):
-    def __init__(self, writer, row, col, *, height=12,
-                 fgcolor=None, bgcolor=None, bdcolor=None, label=None):
+    def __init__(self, writer, row, col, *, height=12, fgcolor=None, bgcolor=None, bdcolor=None, label=None):
         super().__init__(writer, row, col, height, height, fgcolor, bgcolor, bdcolor)
         if label is not None:
             self.label = Label(writer, row + height + 3, col, label)
