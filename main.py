@@ -23,7 +23,9 @@ from config import (
     BTN_SCREEN,
     BUTTON_PINS,
     CONTROL_WINDOW_MS,
+    DISPLAY_FULL_REFRESH_ON_PAGE_CHANGE,
     DISPLAY_INTERVAL_S,
+    DISPLAY_PAGE_SETTLE_S,
     INTEGRAL_BAND_C,
     MAX_CS_PIN,
     MAX_MISO_PIN,
@@ -656,11 +658,18 @@ async def display_loop() -> None:
     in the shown temperature, and otherwise every DISPLAY_INTERVAL_S seconds. Presses
     made while a refresh is running are shown together by the next one. The panel is
     only refreshed when the image changed. Refreshes are partial, with a full one every
-    DISPLAY_FULL_REFRESH_EVERY (the first refresh is full and clears the panel).
+    DISPLAY_FULL_REFRESH_EVERY (the first refresh is full and clears the panel). After a
+    screen or mode change, one full refresh clears the ghost of the previous screen: once
+    the new screen has been shown for DISPLAY_PAGE_SETTLE_S, or straight away if
+    DISPLAY_FULL_REFRESH_ON_PAGE_CHANGE.
     """
+    shown_page = None  # (screen, mode) last drawn
+    page_since = time.ticks_ms()  # When shown_page was first drawn
+    page_clean = True  # Whether a full refresh has been done since shown_page appeared
     while True:
         await ssd.wait()  # Previous refresh must be finished
         state.redraw.clear()  # Requests made from here on trigger another redraw
+        page = (state.screen, state.mode)
         ssd.fill(0)
         if state.screen == SCREEN_SETPOINT:
             draw_setpoint_screen()
@@ -669,8 +678,19 @@ async def display_loop() -> None:
         else:
             draw_main_screen()
 
-        if ssd.changed():
-            ssd.show()
+        now = time.ticks_ms()
+        if page != shown_page:
+            full = shown_page is None or DISPLAY_FULL_REFRESH_ON_PAGE_CHANGE
+            shown_page, page_since, page_clean = page, now, full
+        else:
+            full = (
+                not page_clean
+                and DISPLAY_PAGE_SETTLE_S > 0
+                and time.ticks_diff(now, page_since) >= DISPLAY_PAGE_SETTLE_S * 1000
+            )
+            page_clean = page_clean or full
+        if full or ssd.changed():
+            ssd.show(full)
             await ssd.updated()  # Framebuffer copied out; safe to draw again
 
         if not state.redraw.is_set():

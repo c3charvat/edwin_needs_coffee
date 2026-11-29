@@ -1,0 +1,12 @@
+# Project tool settings. Formatting only: the code runs on the Pico with MicroPython.
+
+[tool.black]
+# Vendored third-party libraries: keep them identical to upstream. force-exclude also
+# applies when a file is passed explicitly, as editor format-on-save does.
+force-exclude = '''
+^/lib/(pythonNanoGui|pid)/
+'''
+
+[tool.isort]
+profile = "black"
+extend_skip_glob = ["lib/pythonNanoGui/*", "lib/pid/*"]

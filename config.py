@@ -61,6 +61,12 @@ SENSOR_INTERVAL_MS = 200  # Temperature sampling period (one conversion takes ~5
 SENSOR_TIMEOUT_MS = 2000  # Heater off if no new temperature reading for this long
 DISPLAY_INTERVAL_S = 1  # Redraw at least this often (and at once when something changes)
 DISPLAY_FULL_REFRESH_EVERY = 120  # Partial refreshes between full ones (flash, clear ghosting)
+# Screen or mode changes use a fast partial refresh. Once the new screen has been shown for
+# DISPLAY_PAGE_SETTLE_S seconds, one full refresh (about 4 s, flashes) clears the ghost of
+# the previous screen. 0 turns this off.
+DISPLAY_PAGE_SETTLE_S = 5
+# True: full refresh immediately on every screen or mode change instead (slow to change)
+DISPLAY_FULL_REFRESH_ON_PAGE_CHANGE = False
 
 # Heater is forced off outside this range or on any sensor fault, in every mode
 MIN_VALID_C = -20.0
